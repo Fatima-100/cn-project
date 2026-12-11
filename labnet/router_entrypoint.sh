@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Enable IPv4 forwarding inside the router container
-sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || echo 1 > /proc/sys/net/ipv4/ip_forward
+# Strip any Docker-injected default route so the lab has zero internet reachability
+ip route del default 2>/dev/null || true
+
+# Verify IPv4 forwarding is enabled (set via docker-compose sysctls; write only if needed)
+if [[ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null || echo 0)" != "1" ]]; then
+    sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || echo 1 > /proc/sys/net/ipv4/ip_forward
+fi
 
 # Identify the interface attached to server_net (10.10.40.0/24)
 SERVER_IF=$(ip -o -4 addr show | awk '$4 ~ /^10\.10\.40\./ {print $2; exit}')

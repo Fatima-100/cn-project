@@ -1,5 +1,8 @@
 # Isolated Docker Lab Topology (Task A3)
-# All networks are marked `internal: true` so no container has internet access.
+# Isolation strategy (compatible with Docker Engine 28/29+ br_netfilter):
+#   - Bridge masquerading is disabled on all 4 networks (`enable_ip_masquerade: "false"`).
+#   - Every container strips its default route (`ip route del default`) on startup.
+#   - `preflight_isolation.sh` verifies no default route and public IPs unreachable.
 # Subnets:
 #   lab_net    : 10.10.10.0/24 (NAT-ed behind router 10.10.10.2 -> appears as 10.10.40.2 to server)
 #   hostel_net : 10.10.20.0/24 (routed via router 10.10.20.2)
@@ -9,25 +12,29 @@
 networks:
   lab_net:
     driver: bridge
-    internal: true
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
     ipam:
       config:
         - subnet: 10.10.10.0/24
   hostel_net:
     driver: bridge
-    internal: true
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
     ipam:
       config:
         - subnet: 10.10.20.0/24
   mobile_net:
     driver: bridge
-    internal: true
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
     ipam:
       config:
         - subnet: 10.10.30.0/24
   server_net:
     driver: bridge
-    internal: true
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
     ipam:
       config:
         - subnet: 10.10.40.0/24
@@ -74,6 +81,7 @@ services:
         ipv4_address: 10.10.40.10
     command: >
       bash -c "
+      ip route del default 2>/dev/null || true &&
       ip route replace 10.10.10.0/24 via 10.10.40.2 &&
       ip route replace 10.10.20.0/24 via 10.10.40.2 &&
       ip route replace 10.10.30.0/24 via 10.10.40.2 &&
@@ -112,7 +120,7 @@ services:
       lab_net:
         ipv4_address: 10.10.10.11
     command: >
-      bash -c "ip route replace 10.10.40.0/24 via 10.10.10.2 && exec sleep infinity"
+      bash -c "ip route del default 2>/dev/null || true && ip route replace 10.10.40.0/24 via 10.10.10.2 && exec sleep infinity"
 
   client_lab_2:
     build:
@@ -133,7 +141,7 @@ services:
       lab_net:
         ipv4_address: 10.10.10.12
     command: >
-      bash -c "ip route replace 10.10.40.0/24 via 10.10.10.2 && exec sleep infinity"
+      bash -c "ip route del default 2>/dev/null || true && ip route replace 10.10.40.0/24 via 10.10.10.2 && exec sleep infinity"
 
   client_hostel:
     build:
@@ -154,7 +162,7 @@ services:
       hostel_net:
         ipv4_address: 10.10.20.11
     command: >
-      bash -c "ip route replace 10.10.40.0/24 via 10.10.20.2 && exec sleep infinity"
+      bash -c "ip route del default 2>/dev/null || true && ip route replace 10.10.40.0/24 via 10.10.20.2 && exec sleep infinity"
 
   client_mobile:
     build:
@@ -175,7 +183,7 @@ services:
       mobile_net:
         ipv4_address: 10.10.30.11
     command: >
-      bash -c "ip route replace 10.10.40.0/24 via 10.10.30.2 && exec sleep infinity"
+      bash -c "ip route del default 2>/dev/null || true && ip route replace 10.10.40.0/24 via 10.10.30.2 && exec sleep infinity"
 
   attacker:
     profiles: ["security"]
@@ -192,4 +200,4 @@ services:
       hostel_net:
         ipv4_address: 10.10.20.99
     command: >
-      bash -c "/usr/local/bin/preflight_isolation.sh && ip route replace 10.10.40.0/24 via 10.10.20.2 && exec sleep infinity"
+      bash -c "ip route del default 2>/dev/null || true && /usr/local/bin/preflight_isolation.sh && ip route replace 10.10.40.0/24 via 10.10.20.2 && exec sleep infinity"

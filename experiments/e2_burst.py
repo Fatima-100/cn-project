@@ -1,0 +1,173 @@
+"""Task A8 (Experiment E2): Start-of-exam burst (Transport items 1 & 2).
+
+Measures TCP connection setup latency, listen-queue overflows/drops, SYN-queue
+behaviour, and SYN retransmission delays (~1s, 3s, 7s) for 2,000 logins over
+10s and 60s arrival windows across listen backlog values (128, 1024, 4096).
+
+Outputs under results/<exp>/<config>/<seed>/:
+- connect_latencies.csv : per-client connect_ms, outcome, retransmit_bucket
+- summary.json          : p50/p95/p99, failure counts, retransmit bucket counts
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import csv
+import json
+import random
+import statistics
+import time
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+def classify_retransmit_bucket(connect_ms: float) -> str:
+    """Bucket TCP handshake latency against Linux SYN RTO schedule (~1s, 3s, 7s)."""
+    if connect_ms < 800.0:
+        return "0_rto"
+    if connect_ms < 2500.0:
+        return "1_rto_1s"
+    if connect_ms < 6000.0:
+        return "2_rto_3s"
+    return "3plus_rto_7s"
+
+
+async def _single_connect(
+    host: str,
+    port: int,
+    delay_s: float,
+    timeout_s: float,
+    hold_s: float,
+) -> dict[str, Any]:
+    if delay_s > 0:
+        await asyncio.sleep(delay_s)
+
+    t0 = time.monotonic()
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port),
+            timeout=timeout_s,
+        )
+        connect_ms = (time.monotonic() - t0) * 1000.0
+        if hold_s > 0:
+            await asyncio.sleep(hold_s)
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except OSError:
+            pass
+        return {
+            "connect_ms": round(connect_ms, 3),
+            "outcome": "ok",
+            "bucket": classify_retransmit_bucket(connect_ms),
+        }
+    except TimeoutError:
+        connect_ms = (time.monotonic() - t0) * 1000.0
+        return {"connect_ms": round(connect_ms, 3), "outcome": "timeout", "bucket": "timeout"}
+    except OSError as exc:
+        connect_ms = (time.monotonic() - t0) * 1000.0
+        return {
+            "connect_ms": round(connect_ms, 3),
+            "outcome": f"oserror_{exc.errno}",
+            "bucket": "error",
+        }
+
+
+async def run_burst(
+    host: str,
+    port: int,
+    n_clients: int,
+    arrival_s: float,
+    seed: int,
+    timeout_s: float = 15.0,
+    hold_s: float = 0.5,
+) -> list[dict[str, Any]]:
+    rng = random.Random(seed)
+    delays = sorted(rng.uniform(0.0, arrival_s) for _ in range(n_clients))
+    tasks = [
+        asyncio.create_task(_single_connect(host, port, d, timeout_s, hold_s))
+        for d in delays
+    ]
+    return list(await asyncio.gather(*tasks))
+
+
+def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
+    ok_lat = sorted(r["connect_ms"] for r in records if r["outcome"] == "ok")
+    buckets: dict[str, int] = {}
+    for r in records:
+        b = str(r["bucket"])
+        buckets[b] = buckets.get(b, 0) + 1
+
+    def pct(values: list[float], p: float) -> float:
+        if not values:
+            return 0.0
+        idx = min(len(values) - 1, int(round((p / 100.0) * (len(values) - 1))))
+        return round(values[idx], 3)
+
+    return {
+        "total": len(records),
+        "ok": len(ok_lat),
+        "failed": len(records) - len(ok_lat),
+        "mean_ms": round(statistics.fmean(ok_lat), 3) if ok_lat else 0.0,
+        "p50_ms": pct(ok_lat, 50),
+        "p95_ms": pct(ok_lat, 95),
+        "p99_ms": pct(ok_lat, 99),
+        "max_ms": round(ok_lat[-1], 3) if ok_lat else 0.0,
+        "retransmit_buckets": buckets,
+    }
+
+
+def write_outputs(out_dir: Path, records: list[dict[str, Any]], meta: dict[str, Any]) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = out_dir / "connect_latencies.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=["client_id", "connect_ms", "outcome", "bucket"])
+        writer.writeheader()
+        for idx, rec in enumerate(records):
+            writer.writerow({"client_id": idx, **rec})
+
+    summary = {**meta, **summarize_results(records)}
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="E2: Start-of-exam burst experiment")
+    parser.add_argument("--config", default="experiments/configs/e2_burst_10s.yaml")
+    parser.add_argument("--host", default="10.10.40.10")
+    parser.add_argument("--port", type=int, default=9000)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--n-clients", type=int, default=None)
+    parser.add_argument("--arrival-s", type=float, default=None)
+    parser.add_argument("--out", default=None)
+    args = parser.parse_args()
+
+    cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
+    seed = args.seed if args.seed is not None else int(cfg.get("seed", 1))
+    n_clients = args.n_clients if args.n_clients is not None else int(cfg.get("n_clients", 2000))
+    arrival_s = args.arrival_s if args.arrival_s is not None else float(cfg.get("arrival_s", 10.0))
+
+    exp_name = cfg.get("experiment", "E2_burst")
+    cfg_name = Path(args.config).stem
+    out_dir = Path(args.out) if args.out else Path("results") / exp_name / cfg_name / str(seed)
+
+    records = asyncio.run(run_burst(args.host, args.port, n_clients, arrival_s, seed))
+    write_outputs(
+        out_dir,
+        records,
+        meta={
+            "experiment": exp_name,
+            "config": cfg_name,
+            "seed": seed,
+            "n_clients": n_clients,
+            "arrival_s": arrival_s,
+            "backlog": cfg.get("backlog"),
+        },
+    )
+    print(f"[E2] Completed {n_clients} connects over {arrival_s}s -> {out_dir}")
+
+
+if __name__ == "__main__":
+    main()

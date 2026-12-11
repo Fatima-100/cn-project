@@ -1,0 +1,20 @@
+experiment: E2_burst_60s
+server_model: v3_async
+n_clients: 2000
+arrival_s: 60
+seed: 1
+flush_mode:
+  policy: group
+  window_ms: 10
+  max_batch: 100
+nodelay: true
+backlog: 1024
+backlog_sweep: [128, 1024, 4096]
+sysctls:
+  net.core.somaxconn: 4096
+  net.ipv4.tcp_max_syn_backlog: 4096
+  net.ipv4.tcp_syncookies: 1
+profile_mix:
+  campus: 0.50
+  broadband: 0.30
+  mobile: 0.20
