@@ -1,0 +1,21 @@
+experiment: E4_timewait
+server_model: v3_async
+n_clients: 200
+arrival_s: 10
+seed: 1
+mode: short_lived        # persistent | short_lived
+requests_per_client: 50
+flush_mode:
+  policy: group
+  window_ms: 10
+  max_batch: 100
+nodelay: true
+backlog: 1024
+sysctls:
+  net.ipv4.ip_local_port_range: "32768 60999"
+  net.ipv4.tcp_fin_timeout: 60
+  net.ipv4.tcp_tw_reuse: 0
+profile_mix:
+  campus: 0.50
+  broadband: 0.30
+  mobile: 0.20
