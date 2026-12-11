@@ -1,0 +1,7 @@
+# AI Usage Declaration
+
+Per course and team ground rules, core server, persistence, session, and admission-control logic is hand-written by team members. AI assistance is restricted to boilerplate, tests, and helper scripts, and every use is logged below.
+
+| Date | Member | Tool | Purpose | Files |
+| :--- | :--- | :--- | :--- | :--- |
+| 2026-12-12 | A | Antigravity (Gemini) | Day-1 repository skeleton, API stubs, CI workflow, and governance templates (A1, A2) | `pyproject.toml`, `.gitignore`, `README.md`, `AI_USAGE.md`, `THIRD_PARTY.md`, `.github/*`, `*.py` stubs, `tests/test_stubs.py`, `experiments/configs/example.yaml`, `docs/*` |

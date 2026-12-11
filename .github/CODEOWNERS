@@ -1,0 +1,24 @@
+# Replace @member-a, @member-b, @member-c with actual GitHub usernames once added to the repo.
+
+# Member A: Tech lead & Infrastructure
+/.github/                @member-a
+/labnet/                 @member-a
+/limits.py               @member-a
+/server_async.py         @member-a
+/run_all.sh              @member-a
+
+# Member B: Protocol, Persistence & Correctness
+/protocol.py             @member-b
+/session.py              @member-b
+/store.py                @member-b
+/server_threaded.py      @member-b
+/docs/protocol.md        @member-b
+/tests/                  @member-b
+
+# Member C: Load generation, Metrics & Analysis
+/loadgen/                @member-c
+/metrics.py              @member-c
+/server_pool.py          @member-c
+/experiments/process.py  @member-c
+/docs/loadmodel.md       @member-c
+/docs/model.md           @member-c
