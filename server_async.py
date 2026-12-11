@@ -1,14 +1,489 @@
-"""V3 single-process asyncio exam server.
+"""V3 single-process asyncio exam server (Task A7).
 
-Owner: Member A (Task A7) — core logic to be hand-written by Member A.
+Features:
+- Uses shared protocol, session, store, limits, and metrics interfaces (Task Book §3).
+- Per-socket SO_KEEPALIVE (TCP_KEEPIDLE / TCP_KEEPINTVL / TCP_KEEPCNT),
+  Linux TCP_USER_TIMEOUT, configurable TCP_NODELAY, and configurable listen backlog.
+- Pre-login deadline and idle read timeout.
+- Group-commit integration: ACK is sent ONLY after store.save / mark_submitted Future completes.
+- NAT-aware admission control, one-connection-per-session replacement, BUSY with retry_after_ms.
+- Graceful shutdown and observability metrics hooks.
 """
 
 from __future__ import annotations
 
+import argparse
+import asyncio
+import base64
+import logging
+import signal
+import socket
+import sys
+import time
+from concurrent.futures import Future
+from dataclasses import dataclass
+from typing import Any
 
-async def run_server(host: str = "0.0.0.0", port: int = 9000) -> None:
-    raise NotImplementedError("To be hand-written by Member A (Task A7)")
+import protocol as protocol_mod
+from limits import AdmissionController, Decision, LimitsConfig
+
+logger = logging.getLogger("exam.server_async")
+
+
+@dataclass
+class ServerConfig:
+    host: str = "0.0.0.0"
+    port: int = 9000
+    backlog: int = 1024
+    nodelay: bool = True
+    keepalive: bool = True
+    keepidle_s: int = 60
+    keepintvl_s: int = 10
+    keepcnt: int = 3
+    tcp_user_timeout_ms: int = 30_000
+    read_timeout_s: float = 90.0
+    pre_login_timeout_s: float = 10.0
+    read_chunk_size: int = 4096
+    paper_bytes: bytes = b"EXAM QUESTION PAPER\n" * 10_000  # ~200 KB default
+    paper_chunk_size: int = protocol_mod.PAPER_CHUNK_SIZE
+
+
+class _NullMetrics:
+    """No-op fallback when metrics collector is not supplied."""
+
+    def inc(self, name: str, delta: int = 1) -> None:
+        pass
+
+    def observe(self, name: str, value: float) -> None:
+        pass
+
+    def gauge(self, name: str, value: float) -> None:
+        pass
+
+
+def configure_client_socket(sock: socket.socket | None, cfg: ServerConfig) -> None:
+    """Apply TCP_NODELAY, SO_KEEPALIVE, keepalive timers, and TCP_USER_TIMEOUT."""
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1 if cfg.nodelay else 0)
+    except OSError:
+        pass
+
+    if cfg.keepalive:
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        except OSError:
+            pass
+        for opt_name, value in (
+            ("TCP_KEEPIDLE", cfg.keepidle_s),
+            ("TCP_KEEPINTVL", cfg.keepintvl_s),
+            ("TCP_KEEPCNT", cfg.keepcnt),
+        ):
+            opt = getattr(socket, opt_name, None)
+            if opt is not None:
+                try:
+                    sock.setsockopt(socket.IPPROTO_TCP, opt, value)
+                except OSError:
+                    pass
+
+    if sys.platform.startswith("linux") and cfg.tcp_user_timeout_ms > 0:
+        tcp_user_timeout = getattr(socket, "TCP_USER_TIMEOUT", 18)
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, tcp_user_timeout, cfg.tcp_user_timeout_ms)
+        except OSError:
+            pass
+
+
+class ExamAsyncServer:
+    """Single-process asyncio exam server (V3)."""
+
+    def __init__(
+        self,
+        *,
+        session_mgr: Any,
+        store: Any,
+        protocol: Any = protocol_mod,
+        limits: AdmissionController | None = None,
+        metrics: Any | None = None,
+        config: ServerConfig | None = None,
+    ) -> None:
+        self.config = config or ServerConfig()
+        self.protocol = protocol
+        self.session_mgr = session_mgr
+        self.store = store
+        self.limits = limits or AdmissionController(
+            LimitsConfig(pre_login_timeout_s=self.config.pre_login_timeout_s)
+        )
+        self.metrics = metrics or _NullMetrics()
+
+        self._server: asyncio.Server | None = None
+        self._conn_seq: int = 0
+        self._connections: dict[int, asyncio.StreamWriter] = {}
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._closing = False
+
+    @property
+    def bound_port(self) -> int:
+        if self._server is None or not self._server.sockets:
+            return self.config.port
+        return int(self._server.sockets[0].getsockname()[1])
+
+    async def start(self) -> None:
+        self._closing = False
+        self._server = await asyncio.start_server(
+            self._on_connect,
+            host=self.config.host,
+            port=self.config.port,
+            backlog=self.config.backlog,
+            reuse_address=True,
+        )
+        logger.info(
+            "V3 asyncio server listening on %s:%d (backlog=%d, nodelay=%s)",
+            self.config.host,
+            self.bound_port,
+            self.config.backlog,
+            self.config.nodelay,
+        )
+
+    async def serve_forever(self) -> None:
+        if self._server is None:
+            await self.start()
+        assert self._server is not None
+        async with self._server:
+            await self._server.serve_forever()
+
+    async def stop(self) -> None:
+        """Gracefully stop accepting new connections and close active handlers."""
+        self._closing = True
+        if self._server is not None:
+            self._server.close()
+
+        for writer in list(self._connections.values()):
+            writer.close()
+        for task in list(self._tasks):
+            task.cancel()
+        if self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+
+        if self._server is not None:
+            await self._server.wait_closed()
+            self._server = None
+
+    def _on_connect(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        task = asyncio.create_task(self._handle_client(reader, writer))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _send(
+        self,
+        writer: asyncio.StreamWriter,
+        msg_type: str,
+        payload: dict[str, Any],
+    ) -> None:
+        frame = self.protocol.encode(msg_type, payload)
+        writer.write(frame)
+        await writer.drain()
+
+    async def _await_store_future(self, fut: Any) -> Any:
+        if isinstance(fut, Future):
+            return await asyncio.wrap_future(fut)
+        if asyncio.isfuture(fut) or asyncio.iscoroutine(fut):
+            return await fut
+        return fut
+
+    async def _handle_client(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        peer = writer.get_extra_info("peername")
+        peer_ip = peer[0] if peer else "unknown"
+
+        admit = self.limits.admit_connection(peer_ip)
+        if admit.decision != Decision.ALLOW:
+            self.metrics.inc("connections_dropped")
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+            return
+
+        self._conn_seq += 1
+        conn_id = self._conn_seq
+        self._connections[conn_id] = writer
+        self.metrics.inc("connections_accepted")
+        self.metrics.gauge("active_connections", self.limits.active_connections)
+
+        sock = writer.get_extra_info("socket")
+        configure_client_socket(sock, self.config)
+
+        decoder = self.protocol.FrameDecoder()
+        bound_session: str | None = None
+        login_deadline = time.monotonic() + self.limits.pre_login_timeout_s
+
+        try:
+            while not self._closing:
+                if bound_session is None:
+                    timeout = login_deadline - time.monotonic()
+                    if timeout <= 0:
+                        self.metrics.inc("pre_login_timeouts")
+                        await self._send(
+                            writer,
+                            "ERR",
+                            {"code": "PRE_LOGIN_TIMEOUT", "text": "Login deadline exceeded"},
+                        )
+                        break
+                else:
+                    timeout = self.config.read_timeout_s
+
+                try:
+                    chunk = await asyncio.wait_for(
+                        reader.read(self.config.read_chunk_size),
+                        timeout=timeout,
+                    )
+                except TimeoutError:
+                    if bound_session is None:
+                        self.metrics.inc("pre_login_timeouts")
+                        await self._send(
+                            writer,
+                            "ERR",
+                            {"code": "PRE_LOGIN_TIMEOUT", "text": "Login deadline exceeded"},
+                        )
+                    else:
+                        self.metrics.inc("idle_timeouts")
+                    break
+
+                if not chunk:
+                    break
+
+                try:
+                    messages = decoder.feed(chunk)
+                except Exception as exc:
+                    self.metrics.inc("protocol_errors")
+                    await self._send(
+                        writer,
+                        "ERR",
+                        {"code": "BAD_FRAME", "text": str(exc)},
+                    )
+                    break
+
+                for msg in messages:
+                    t0 = time.monotonic()
+                    bound_session, keep_open = await self._dispatch(
+                        msg=msg,
+                        peer_ip=peer_ip,
+                        conn_id=conn_id,
+                        bound_session=bound_session,
+                        writer=writer,
+                    )
+                    self.metrics.observe("request_latency_ms", (time.monotonic() - t0) * 1000.0)
+                    if not keep_open:
+                        return
+        except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+            pass
+        finally:
+            self._connections.pop(conn_id, None)
+            self.limits.release_connection(peer_ip, session=bound_session, conn_id=conn_id)
+            self.metrics.gauge("active_connections", self.limits.active_connections)
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+
+    def _close_stale_connection(self, old_conn_id: int | None) -> None:
+        if old_conn_id is None:
+            return
+        old_writer = self._connections.get(old_conn_id)
+        if old_writer is not None:
+            self.metrics.inc("stale_connections_replaced")
+            old_writer.close()
+
+    async def _dispatch(
+        self,
+        *,
+        msg: dict[str, Any],
+        peer_ip: str,
+        conn_id: int,
+        bound_session: str | None,
+        writer: asyncio.StreamWriter,
+    ) -> tuple[str | None, bool]:
+        msg_type = str(msg.get("type", "")).upper()
+        self.metrics.inc(f"msg_{msg_type.lower()}")
+
+        if msg_type == "LOGIN":
+            student_id = str(msg.get("student_id", ""))
+            if not student_id:
+                await self._send(
+                    writer, "ERR", {"code": "BAD_REQUEST", "text": "Missing student_id"}
+                )
+                return bound_session, True
+
+            decision = self.limits.on_login_attempt(student_id, peer_ip)
+            if decision.decision != Decision.ALLOW:
+                self.metrics.inc("busy_responses")
+                await self._send(writer, "BUSY", {"retry_after_ms": decision.retry_after_ms})
+                return bound_session, True
+
+            sess = self.session_mgr.create(student_id)
+            token = sess.token if hasattr(sess, "token") else str(sess)
+            old_conn = self.limits.bind_session_connection(token, conn_id)
+            self._close_stale_connection(old_conn)
+
+            remaining = self.session_mgr.remaining(token)
+            await self._send(writer, "LOGIN_OK", {"session": token, "remaining": remaining})
+            return token, True
+
+        if msg_type == "RESUME":
+            token = str(msg.get("session", ""))
+            last_seq = int(msg.get("last_seq", 0))
+            if not token or self.session_mgr.lookup(token) is None:
+                await self._send(
+                    writer, "ERR", {"code": "INVALID_SESSION", "text": "Unknown session"}
+                )
+                return bound_session, True
+
+            # Priority rule: RESUME is never shed
+            self.limits.admit_request(token, "RESUME")
+            old_conn = self.limits.bind_session_connection(token, conn_id)
+            self._close_stale_connection(old_conn)
+
+            self.session_mgr.resume(token, last_seq)
+            held = self.store.held(token)
+            remaining = self.session_mgr.remaining(token)
+            await self._send(writer, "RESUME_OK", {"held": held, "remaining": remaining})
+            return token, True
+
+        # All other commands require a valid session token
+        token = str(msg.get("session", bound_session or ""))
+        if not token or self.session_mgr.lookup(token) is None:
+            await self._send(
+                writer, "ERR", {"code": "UNAUTHORIZED", "text": "Valid session required"}
+            )
+            return bound_session, True
+
+        admit = self.limits.admit_request(token, msg_type)
+        if admit.decision != Decision.ALLOW:
+            self.metrics.inc("busy_responses")
+            await self._send(writer, "BUSY", {"retry_after_ms": admit.retry_after_ms})
+            return bound_session, True
+
+        if msg_type == "GET_PAPER":
+            paper = self.config.paper_bytes
+            chunk_sz = self.config.paper_chunk_size
+            total = max(1, (len(paper) + chunk_sz - 1) // chunk_sz)
+            for idx in range(total):
+                raw_chunk = paper[idx * chunk_sz : (idx + 1) * chunk_sz]
+                await self._send(
+                    writer,
+                    "PAPER_CHUNK",
+                    {
+                        "i": idx,
+                        "n": total,
+                        "data": base64.b64encode(raw_chunk).decode("ascii"),
+                    },
+                )
+            return bound_session, True
+
+        if msg_type == "SAVE":
+            seq = int(msg["seq"])
+            qid = str(msg["qid"])
+            answer = str(msg.get("answer", ""))
+            fut = self.store.save(token, qid, seq, answer)
+            # Durability guarantee: ACK only after store Future completes!
+            await self._await_store_future(fut)
+            remaining = self.session_mgr.remaining(token)
+            await self._send(writer, "ACK", {"seq": seq, "remaining": remaining})
+            return bound_session, True
+
+        if msg_type == "HEARTBEAT":
+            remaining = self.session_mgr.remaining(token)
+            await self._send(writer, "ACK", {"remaining": remaining})
+            return bound_session, True
+
+        if msg_type == "SUBMIT":
+            seq = int(msg["seq"])
+            fut = self.store.mark_submitted(token, seq)
+            await self._await_store_future(fut)
+            remaining = self.session_mgr.remaining(token)
+            await self._send(
+                writer,
+                "ACK",
+                {"seq": seq, "remaining": remaining, "final": True},
+            )
+            return bound_session, True
+
+        await self._send(
+            writer, "ERR", {"code": "UNKNOWN_TYPE", "text": f"Unsupported message type: {msg_type}"}
+        )
+        return bound_session, True
+
+
+async def run_server(
+    host: str = "0.0.0.0",
+    port: int = 9000,
+    config: ServerConfig | None = None,
+) -> None:
+    """Start the V3 asyncio server with graceful SIGINT/SIGTERM handling."""
+    import metrics as metrics_mod
+    import session as session_mod
+    import store as store_mod
+
+    cfg = config or ServerConfig(host=host, port=port)
+    server = ExamAsyncServer(
+        session_mgr=session_mod.SessionManager(),
+        store=store_mod.AnswerStore("exam.db"),
+        protocol=protocol_mod,
+        metrics=metrics_mod.Metrics(),
+        config=cfg,
+    )
+    await server.start()
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop_event.set)
+        except NotImplementedError:
+            pass
+
+    try:
+        await stop_event.wait()
+    finally:
+        await server.stop()
+
+
+def _parse_args() -> ServerConfig:
+    parser = argparse.ArgumentParser(description="V3 asyncio online-exam server")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=9000)
+    parser.add_argument("--backlog", type=int, default=1024)
+    parser.add_argument("--no-nodelay", action="store_true", help="Disable TCP_NODELAY")
+    parser.add_argument("--keepidle", type=int, default=60)
+    parser.add_argument("--keepintvl", type=int, default=10)
+    parser.add_argument("--keepcnt", type=int, default=3)
+    parser.add_argument("--user-timeout-ms", type=int, default=30_000)
+    parser.add_argument("--read-timeout", type=float, default=90.0)
+    args = parser.parse_args()
+    return ServerConfig(
+        host=args.host,
+        port=args.port,
+        backlog=args.backlog,
+        nodelay=not args.no_nodelay,
+        keepidle_s=args.keepidle,
+        keepintvl_s=args.keepintvl,
+        keepcnt=args.keepcnt,
+        tcp_user_timeout_ms=args.user_timeout_ms,
+        read_timeout_s=args.read_timeout,
+    )
 
 
 if __name__ == "__main__":
-    raise SystemExit("server_async.py stub — implement in Task A7")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    asyncio.run(run_server(config=_parse_args()))
