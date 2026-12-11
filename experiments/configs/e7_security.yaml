@@ -1,0 +1,21 @@
+experiment: E7_security
+server_model: v3_async
+n_clients: 100
+arrival_s: 5
+seed: 1
+attack_type: slow_client  # syn_flood | slow_client | nat_fairness
+attack_duration_s: 15
+hold_open_sockets: 200
+flush_mode:
+  policy: group
+  window_ms: 10
+  max_batch: 100
+nodelay: true
+backlog: 1024
+sysctls:
+  net.ipv4.tcp_syncookies: 1
+  net.ipv4.tcp_max_syn_backlog: 1024
+profile_mix:
+  campus: 0.50
+  broadband: 0.30
+  mobile: 0.20
