@@ -1,0 +1,21 @@
+FROM python:3.11-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    iproute2 \
+    iputils-ping \
+    iperf3 \
+    procps \
+    sysstat \
+    tcpdump \
+    sqlite3 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY pyproject.toml /app/
+RUN pip install --no-cache-dir pyyaml
+
+COPY . /app/
+RUN chmod +x /app/labnet/*.sh 2>/dev/null || true
+
+EXPOSE 9000
+CMD ["python", "server_async.py", "--host", "0.0.0.0", "--port", "9000"]

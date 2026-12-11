@@ -1,0 +1,17 @@
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    iproute2 \
+    iptables \
+    iputils-ping \
+    iperf3 \
+    procps \
+    tcpdump \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY labnet/router_entrypoint.sh /usr/local/bin/router_entrypoint.sh
+COPY labnet/apply_profile.sh /usr/local/bin/apply_profile.sh
+COPY labnet/verify_profile.sh /usr/local/bin/verify_profile.sh
+RUN chmod +x /usr/local/bin/*.sh
+
+ENTRYPOINT ["/usr/local/bin/router_entrypoint.sh"]

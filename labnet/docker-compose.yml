@@ -1,0 +1,195 @@
+# Isolated Docker Lab Topology (Task A3)
+# All networks are marked `internal: true` so no container has internet access.
+# Subnets:
+#   lab_net    : 10.10.10.0/24 (NAT-ed behind router 10.10.10.2 -> appears as 10.10.40.2 to server)
+#   hostel_net : 10.10.20.0/24 (routed via router 10.10.20.2)
+#   mobile_net : 10.10.30.0/24 (routed via router 10.10.30.2)
+#   server_net : 10.10.40.0/24 (server at 10.10.40.10, router at 10.10.40.2)
+
+networks:
+  lab_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.10.10.0/24
+  hostel_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.10.20.0/24
+  mobile_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.10.30.0/24
+  server_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.10.40.0/24
+
+services:
+  router:
+    build:
+      context: ..
+      dockerfile: labnet/Dockerfile.router
+    container_name: exam_router
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.ip_forward=1
+    networks:
+      lab_net:
+        ipv4_address: 10.10.10.2
+      hostel_net:
+        ipv4_address: 10.10.20.2
+      mobile_net:
+        ipv4_address: 10.10.30.2
+      server_net:
+        ipv4_address: 10.10.40.2
+
+  server:
+    build:
+      context: ..
+      dockerfile: labnet/Dockerfile.server
+    container_name: exam_server
+    depends_on:
+      - router
+    cap_add:
+      - NET_ADMIN
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    cpus: "2.0"
+    mem_limit: 2g
+    volumes:
+      - ../results:/app/results
+    networks:
+      server_net:
+        ipv4_address: 10.10.40.10
+    command: >
+      bash -c "
+      ip route replace 10.10.10.0/24 via 10.10.40.2 &&
+      ip route replace 10.10.20.0/24 via 10.10.40.2 &&
+      ip route replace 10.10.30.0/24 via 10.10.40.2 &&
+      exec python server_async.py --host 0.0.0.0 --port 9000
+      "
+
+  tcpdump:
+    image: nicolaka/netshoot:latest
+    container_name: exam_tcpdump
+    depends_on:
+      - server
+    network_mode: "service:server"
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    volumes:
+      - ../results:/results
+    command: ["sleep", "infinity"]
+
+  client_lab_1:
+    build:
+      context: ..
+      dockerfile: labnet/Dockerfile.client
+    container_name: exam_client_lab_1
+    depends_on:
+      - router
+    cap_add:
+      - NET_ADMIN
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - ../results:/app/results
+    networks:
+      lab_net:
+        ipv4_address: 10.10.10.11
+    command: >
+      bash -c "ip route replace 10.10.40.0/24 via 10.10.10.2 && exec sleep infinity"
+
+  client_lab_2:
+    build:
+      context: ..
+      dockerfile: labnet/Dockerfile.client
+    container_name: exam_client_lab_2
+    depends_on:
+      - router
+    cap_add:
+      - NET_ADMIN
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - ../results:/app/results
+    networks:
+      lab_net:
+        ipv4_address: 10.10.10.12
+    command: >
+      bash -c "ip route replace 10.10.40.0/24 via 10.10.10.2 && exec sleep infinity"
+
+  client_hostel:
+    build:
+      context: ..
+      dockerfile: labnet/Dockerfile.client
+    container_name: exam_client_hostel
+    depends_on:
+      - router
+    cap_add:
+      - NET_ADMIN
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - ../results:/app/results
+    networks:
+      hostel_net:
+        ipv4_address: 10.10.20.11
+    command: >
+      bash -c "ip route replace 10.10.40.0/24 via 10.10.20.2 && exec sleep infinity"
+
+  client_mobile:
+    build:
+      context: ..
+      dockerfile: labnet/Dockerfile.client
+    container_name: exam_client_mobile
+    depends_on:
+      - router
+    cap_add:
+      - NET_ADMIN
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - ../results:/app/results
+    networks:
+      mobile_net:
+        ipv4_address: 10.10.30.11
+    command: >
+      bash -c "ip route replace 10.10.40.0/24 via 10.10.30.2 && exec sleep infinity"
+
+  attacker:
+    profiles: ["security"]
+    build:
+      context: ..
+      dockerfile: labnet/Dockerfile.attacker
+    container_name: exam_attacker
+    depends_on:
+      - router
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    networks:
+      hostel_net:
+        ipv4_address: 10.10.20.99
+    command: >
+      bash -c "/usr/local/bin/preflight_isolation.sh && ip route replace 10.10.40.0/24 via 10.10.20.2 && exec sleep infinity"
