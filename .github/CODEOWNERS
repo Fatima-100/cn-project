@@ -1,19 +1,19 @@
-# Replace @member-a, @member-b, @member-c with actual GitHub usernames once added to the repo.
+# Replace @member-c with Member C's GitHub username once added to the repo.
 
 # Member A: Tech lead & Infrastructure
-/.github/                @member-a
-/labnet/                 @member-a
-/limits.py               @member-a
-/server_async.py         @member-a
-/run_all.sh              @member-a
+/.github/                @Fatima-100
+/labnet/                 @Fatima-100
+/limits.py               @Fatima-100
+/server_async.py         @Fatima-100
+/run_all.sh              @Fatima-100
 
 # Member B: Protocol, Persistence & Correctness
-/protocol.py             @member-b
-/session.py              @member-b
-/store.py                @member-b
-/server_threaded.py      @member-b
-/docs/protocol.md        @member-b
-/tests/                  @member-b
+/protocol.py             @Umm-e-Aimen99
+/session.py              @Umm-e-Aimen99
+/store.py                @Umm-e-Aimen99
+/server_threaded.py      @Umm-e-Aimen99
+/docs/protocol.md        @Umm-e-Aimen99
+/tests/                  @Umm-e-Aimen99
 
 # Member C: Load generation, Metrics & Analysis
 /loadgen/                @member-c
