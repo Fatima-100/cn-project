@@ -14,4 +14,4 @@ Per course and team ground rules, core server, persistence, session, and admissi
 | 2026-12-12 | B | Claude | Windows fixes: WAL mode for the sessions DB, tolerant temp-dir cleanup in E5 | `session.py`, `experiments/e5_failures.py` |
 
 | 2026-12-12 | B | Claude | Framing codec and tests (B2); test data generator and fsync benchmark (B7) | `protocol.py`, `tests/test_protocol.py`, `data/*`, `tests/test_data.py` |
-
+| 2026-12-12 | B | Claude | Results-table helper script for E3/E5 | `experiments/summarize_b.py` |
