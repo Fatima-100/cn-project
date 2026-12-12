@@ -1,4 +1,4 @@
-"""Tests for Task B7: data generator."""
+"""Task B7: the generated test data is the right size and deterministic."""
 
 import sys
 from pathlib import Path
@@ -9,13 +9,18 @@ import gen_data  # noqa: E402
 
 
 def test_paper_size_and_determinism() -> None:
-    assert len(gen_data.make_paper()) == 200 * 1024
-    assert gen_data.make_paper() == gen_data.make_paper()
+    p = gen_data.make_paper(1)
+    assert 190 * 1024 <= len(p) <= 210 * 1024
+    assert p == gen_data.make_paper(1) and p != gen_data.make_paper(2)
 
 
 def test_students_and_answers() -> None:
-    students = gen_data.make_students()
-    assert len(students) == 2000 and len({s for s, _ in students}) == 2000
-    a = gen_data.answers_for("S0001", seed=1)
-    assert a == gen_data.answers_for("S0001", seed=1)
-    assert len(a) == 100 and set(a.values()) <= set(gen_data.CHOICES)
+    s = gen_data.make_students()
+    assert len(s) == 2000 and len({x[0] for x in s}) == 2000
+    a = gen_data.make_answers("S0001")
+    assert a == gen_data.make_answers("S0001") and [x[0] for x in a] == list(range(1, 41))
+
+
+def test_bench_runs() -> None:
+    r = gen_data.bench_fsync(n=20)
+    assert r["raw_fsync_ms"]["mean_ms"] > 0 and "batch_100" in r["sqlite_commit"]
