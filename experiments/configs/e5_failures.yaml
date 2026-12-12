@@ -1,0 +1,13 @@
+# Task B9 / Experiment E5: failures and recovery (zero lost, zero duplicated answers)
+experiment: E5_failures
+label: v1_threaded
+server_cmd: "{python} server_threaded.py --host 127.0.0.1 --port {port} --db {db} --paper data/paper.txt"
+n_clients: 200            # use 2000 on the lab machine
+answers_per_client: 20
+think_s: [0.2, 1.0]       # random think time between answers (min, max)
+disconnect_fraction: 0.05 # 5% of clients drop right after a SAVE (lost ACK)
+crash_at_s: 5             # server is killed hard this many seconds into the run
+outage_s: 3               # server stays down this long
+backoff_base_s: 0.2
+backoff_cap_s: 5
+seed: 1

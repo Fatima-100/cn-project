@@ -1,0 +1,20 @@
+# Task B8 / Experiment E3: deadline spike (transport item 5: Nagle and delayed ACK)
+experiment: E3_deadline_spike
+server_model: v3_async     # v1_threaded | v3_async
+n_clients: 2000
+arrival_s: 10              # clients log in and pre-save over this window
+spike_s: 5                 # all SUBMITs land inside this window
+saves_per_client: 3
+seed: 1
+flush_mode:
+  policy: group            # per_save | group
+  window_ms: 10
+  max_batch: 100
+nodelay: true
+backlog: 1024
+sysctls:
+  net.core.somaxconn: 4096
+profile_mix:
+  campus: 0.50
+  broadband: 0.30
+  mobile: 0.20
