@@ -1,4 +1,4 @@
-# Replace @member-c with Member C's GitHub username once added to the repo.
+# Team CODEOWNERS (A: @Fatima-100, B: @Umm-e-Aimen99, C: manahilamin587@gmail.com)
 
 # Member A: Tech lead & Infrastructure
 /.github/                @Fatima-100
@@ -16,9 +16,9 @@
 /tests/                  @Umm-e-Aimen99
 
 # Member C: Load generation, Metrics & Analysis
-/loadgen/                @member-c
-/metrics.py              @member-c
-/server_pool.py          @member-c
-/experiments/process.py  @member-c
-/docs/loadmodel.md       @member-c
-/docs/model.md           @member-c
+/loadgen/                manahilamin587@gmail.com
+/metrics.py              manahilamin587@gmail.com
+/server_pool.py          manahilamin587@gmail.com
+/experiments/process.py  manahilamin587@gmail.com
+/docs/loadmodel.md       manahilamin587@gmail.com
+/docs/model.md           manahilamin587@gmail.com
