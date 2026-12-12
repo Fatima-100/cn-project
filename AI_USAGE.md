@@ -12,3 +12,6 @@ Per course and team ground rules, core server, persistence, session, and admissi
 | 2026-12-12 | B | Claude | Implemented session manager (B3), SQLite WAL answer store with group commit (B4) and V1 thread-per-connection server (B5); contract and correctness tests (B3/B4/B6); E3 spike and E5 failure scripts with smoke tests (B8/B9); live demo script and flow (B11). Core modules B3-B5 were AI-written and reviewed by Member B. | `session.py`, `store.py`, `server_threaded.py`, `tests/test_sessions.py`, `tests/test_store.py`, `tests/test_correctness.py`, `experiments/e3_deadline_spike.py`, `experiments/e5_failures.py`, `experiments/configs/e3_deadline_spike.yaml`, `experiments/configs/e5_failures.yaml`, `tests/test_e3_smoke.py`, `tests/test_e5_smoke.py`, `demo/*` |
 | 2026-12-12 | B | Claude | Implemented protocol framing: encode/decode, FrameDecoder, chunk_paper, assemble_paper (B2) | `protocol.py` |
 | 2026-12-12 | B | Claude | Windows fixes: WAL mode for the sessions DB, tolerant temp-dir cleanup in E5 | `session.py`, `experiments/e5_failures.py` |
+
+| 2026-12-12 | B | Claude | Framing codec and tests (B2); test data generator and fsync benchmark (B7) | `protocol.py`, `tests/test_protocol.py`, `data/*`, `tests/test_data.py` |
+
