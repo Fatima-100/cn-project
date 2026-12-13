@@ -221,15 +221,15 @@ Tests per file (from the T1 run):
 
 ---
 
-## T11. Nagle / delayed-ACK measurement (item 5)
+## T11. Nagle / delayed-ACK packet capture (item 5)
 
 - **Task / requirement:** B8, transport item 5
-- **Command:** `python experiments/e3_nagle_demo.py --port 9100 --mode off --n 100`, then `--mode on`
+- **Command:** `dumpcap -i 7 -f "tcp port 9100" -w results\nagle_nodelay_off.pcapng` while running `python experiments/e3_nagle_demo.py --port 9100 --mode off --n 100`; the same with `-w results\nagle_nodelay_on.pcapng` and `--mode on`; gaps read with `tshark` (results/gap.py)
 - **Expected result:** with Nagle active, each write-write-read request stalls for about the delayed-ACK timer; with TCP_NODELAY it does not
-- **Actual result:** TCP_NODELAY off (Nagle active): mean 0.352 ms, p50 0.325 ms, p95 0.557 ms, max 1.742 ms. TCP_NODELAY on: mean 0.236 ms, p50 0.201 ms, p95 0.540 ms, max 0.844 ms. No stall observed.
-- **Status:** PARTIAL (latency measured, no packet capture)
-- **Evidence file:** results/E3_nagle_demo/
-- **Notes:** Windows 11 loopback. The request is deliberately split into two writes. The Wireshark/Npcap capture on the loopback adapter did not record the demonstration traffic (0 packets captured), so no pcap is available for item 5. A capture on Linux with added delay is still needed for packet-level evidence.
+- **Actual result:** TCP_NODELAY off (Nagle active, under capture): mean 0.323 ms, p50 0.292 ms, p95 0.544 ms, max 0.697 ms; 613 packets captured, 101 requests with a split header, median gap between the 4-byte header and the body segment 0.055 ms (max 0.223 ms). TCP_NODELAY on (under capture): mean 0.944 ms, p50 0.915 ms, p95 1.753 ms, max 2.136 ms; 101 requests with a split header, median gap 0.168 ms (max 0.504 ms). Earlier runs without capture: 0.352 ms (off) and 0.236 ms (on). No stall observed.
+- **Status:** PASS (no stall observed on Windows loopback)
+- **Evidence file:** results/nagle_nodelay_off.pcapng, results/nagle_nodelay_on.pcapng, results/E3_nagle_demo/
+- **Notes:** Windows 11 loopback with Npcap. The request is deliberately split into two writes (write-write-read); the normal protocol sends each frame in one write. Capturing adds overhead, so latencies under capture are slightly higher. `results/` is git-ignored, so the captures are shared by chat, not through git. A Linux capture with added delay is still needed to see the effect.
 ---
 ## Summary
 
@@ -245,4 +245,4 @@ Tests per file (from the T1 run):
 | T8 | E3 deadline spike, 5 seeds | group commit about 30 ms against per-save about 4,000–4,200 ms; no measurable nodelay effect on loopback; 0 failures |
 | T9 | Summary tables | generated |
 | T10 | Live demo | 0 lost, Q6 stored once, duplicate SUBMIT harmless |
-| T11 | Nagle / delayed-ACK measurement | no stall on Windows loopback (0.352 ms vs 0.236 ms); no pcap obtained |
+| T11 | Nagle / delayed-ACK packet capture | no stall on Windows loopback: body followed header within 0.055 ms (Nagle active) and 0.168 ms (TCP_NODELAY) in 101 requests each |

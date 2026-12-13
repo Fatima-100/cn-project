@@ -9,10 +9,10 @@
 ### Nagle's algorithm and delayed acknowledgement
 Nagle's algorithm (RFC 896) reduces the number of tiny packets on the network. While a sender has unacknowledged data in flight, it holds back further small writes and sends them together once the ACK arrives. Delayed acknowledgement (RFC 1122, section 4.2.3.2) lets the receiver wait briefly before acknowledging, so that the ACK can travel with response data. The RFC allows a delay of up to 500 ms; Linux typically waits tens of milliseconds.
 
-The two mechanisms interact badly in a write-write-read pattern. The second small write is held by Nagle until the first is acknowledged, while the receiver is holding that acknowledgement hoping to piggyback it. Each side waits for the other until the delayed-ACK timer expires, which adds a fixed delay to every request. Setting `TCP_NODELAY` disables Nagle's algorithm and removes the stall. In our servers every reply is encoded as one frame (4-byte header and body together) and the `nodelay` setting is configurable, so we could measure its effect in experiment E3.
+The two mechanisms interact badly in a write-write-read pattern. The second small write is held by Nagle until the first is acknowledged, while the receiver is holding that acknowledgement hoping to piggyback it. Each side waits for the other until the delayed-ACK timer expires, which adds a fixed delay to every request. Setting `TCP_NODELAY` disables Nagle's algorithm and removes the stall. In our servers every reply is encoded as one frame (4-byte header and body together) and the `nodelay` setting is configurable, so we could measure its effect.
 
 ### Durability: fsync, WAL and `synchronous=FULL`
-The exam server may only acknowledge an answer once it is on stable storage. We store answers in SQLite with write-ahead logging (WAL) and `PRAGMA synchronous=FULL`, so a COMMIT returns only after the log has been flushed to disk with `fsync`. The flush is the dominant cost of a save. On the development machine (Windows 11, 8 CPUs, n = 200 writes) one write plus `fsync` of 4 KB took 2.08 ms on average, and one SQLite commit took 2.12 ms regardless of whether it held 1 or 100 answers (batch 1: 2.12 ms; batch 10: 3.01 ms; batch 100: 4.76 ms). The cost per answer therefore falls from 2.12 ms to 0.048 ms when 100 answers share one commit (a factor of about 44). This is the basis for the group-commit policy in section 3.
+The exam server may only acknowledge an answer once it is on stable storage. We store answers in SQLite with write-ahead logging (WAL) and `PRAGMA synchronous=FULL`, so a COMMIT returns only after the log has been flushed to disk with `fsync`. The flush is the dominant cost of a save. On the development machine (Windows 11, 8 CPUs, n = 200 writes) one write plus `fsync` of 4 KB took 2.08 ms on average, and one SQLite commit took 2.12 ms with one answer, 3.01 ms with ten and 4.76 ms with a hundred. The cost per answer therefore falls from 2.12 ms to 0.048 ms when 100 answers share one commit (a factor of about 44). This is the basis for the group-commit policy in section 3.
 
 ### What we measured (E3, deadline spike)
 All 2,000 clients submit within 5 seconds, with `TCP_NODELAY` on or off and with per-save or group commit (5 seeds, mean ± 95% CI):
@@ -24,11 +24,10 @@ All 2,000 clients submit within 5 seconds, with `TCP_NODELAY` on or off and with
 | nodelay off, per-save | 3984.45 ± 735.01 | 4599.17 ± 997.74 | 0.96 ± 0.03 | 0 |
 | nodelay on, per-save | 4182.75 ± 877.65 | 4773.25 ± 1202.78 | 0.95 ± 0.03 | 0 |
 
-With group commit the p50 is 29.69 ms with Nagle on and 29.50 ms with `TCP_NODELAY`; with per-save it is 3,984 ms against 4,183 ms. In both cases the confidence intervals overlap, so **we could not measure a Nagle or delayed-ACK effect on loopback**. This does not show that the effect is absent on a real network, where round-trip times are much longer than on loopback. The large difference comes from the commit policy: group commit lowered the median by roughly 134 to 142 times. Per-save was fairer (Jain 0.95 to 0.96) than group commit (0.76 to 0.80).
+With group commit the p50 is 29.69 ms with Nagle on and 29.50 ms with `TCP_NODELAY`; with per-save it is 3,984 ms against 4,183 ms. In both cases the confidence intervals overlap, so **we could not measure a Nagle or delayed-ACK effect in E3 on loopback**. The large difference comes from the commit policy: group commit lowered the median by roughly 134 to 142 times. Per-save was fairer (Jain 0.95 to 0.96) than group commit (0.76 to 0.80).
 
-### Evidence gap
 ### Nagle and delayed ACK: measured evidence
-Experiment E3 sent each request as a single write, so Nagle's algorithm had nothing to hold back and no stall appeared. We also ran a small demonstration (experiments/e3_nagle_demo.py) in which the client writes the 4-byte length header and the body as two separate writes and then waits for the reply (write-write-read), 100 requests per setting. On Windows 11 over loopback, requests with Nagle's algorithm active took a mean of 0.352 ms (p50 0.325 ms, p95 0.557 ms, max 1.742 ms), and with TCP_NODELAY on a mean of 0.236 ms (p50 0.201 ms, p95 0.540 ms, max 0.844 ms). The delayed-ACK stall of tens of milliseconds that the write-write-read pattern can cause (RFC 896, RFC 1122) therefore did not appear on Windows loopback. No packet capture is included: our attempts to record the demonstration traffic with Wireshark/Npcap on the loopback adapter did not capture the demonstration traffic, so item 5 rests on these latency measurements only. This does not show that the effect is absent elsewhere: it depends on the operating system's delayed-ACK timer (Linux commonly uses a minimum of about 40 ms) and on the round-trip time, which is microseconds on loopback. A packet trace on a Linux host with added delay would be the next step.
+E3 sent each request as a single write, so Nagle's algorithm had nothing to hold back. We also ran a small demonstration (`experiments/e3_nagle_demo.py`) in which the client writes the 4-byte length header and the body as two separate writes and then waits for the reply (write-write-read), 100 requests per setting, and captured the traffic on the Windows 11 loopback adapter with Wireshark's dumpcap (Npcap). In the captures (`results/nagle_nodelay_off.pcapng` with Nagle active, `results/nagle_nodelay_on.pcapng` with `TCP_NODELAY`), every request appears as a 4-byte header segment followed by a body segment: 101 split requests in each capture, including the login. The body followed the header after a median of 0.055 ms (maximum 0.223 ms) with Nagle active and 0.168 ms (maximum 0.504 ms) with `TCP_NODELAY`, so no delayed-ACK wait of tens of milliseconds occurred in either case. Request latency under capture was a mean of 0.323 ms (p50 0.292 ms, p95 0.544 ms, max 0.697 ms) with Nagle active and 0.944 ms (p50 0.915 ms, p95 1.753 ms, max 2.136 ms) with `TCP_NODELAY`; the earlier runs without capture gave 0.352 ms and 0.236 ms. These differences are sub-millisecond, vary from run to run, and include the cost of capturing, so we do not read them as an effect of `TCP_NODELAY`. The delayed-ACK stall described in RFC 896 and RFC 1122 therefore did not appear on Windows loopback. This does not show that the effect is absent elsewhere: it depends on the operating system's delayed-ACK timer (Linux commonly uses a minimum of about 40 ms) and on the round-trip time, which is microseconds on loopback. A packet trace on a Linux host with added delay is the next step.
 
 References: RFC 896; RFC 1122; RFC 9293; SQLite documentation, "Write-Ahead Logging" (sqlite.org/wal.html) and "PRAGMA synchronous" (sqlite.org/pragma.html).
 
@@ -51,7 +50,7 @@ Each client keeps one TCP connection. The server is either V1 (one thread per co
 TCP is a byte stream and does not preserve message boundaries, so every message is one frame: a 4-byte big-endian length followed by a UTF-8 JSON object. The maximum body is 64 KB. The question paper (about 200 KB) is sent as several `PAPER_CHUNK` frames of 16 KB of raw data, base64-encoded. A receiver buffers incoming bytes until a whole frame is present, so a frame split across reads, or several frames in one read, are both handled. The decoder rejects an oversize length from the 4-byte header alone, without waiting for the body.
 
 ### Messages and state machine
-The client sends LOGIN, GET_PAPER, SAVE, HEARTBEAT, SUBMIT and RESUME. The server answers with LOGIN_OK, PAPER_CHUNK, ACK, RESUME_OK, BUSY and ERR. A session moves NEW → ACTIVE → SUBMITTED, and SUBMITTED is one-way.| Message | Direction | Fields | Reply |
+| Message | Direction | Fields | Reply |
 |---|---|---|---|
 | LOGIN | client to server | student_id, credential | LOGIN_OK {session, remaining} |
 | GET_PAPER | client to server | session | PAPER_CHUNK {i, n, data} (n frames) |
@@ -62,12 +61,7 @@ The client sends LOGIN, GET_PAPER, SAVE, HEARTBEAT, SUBMIT and RESUME. The serve
 | BUSY | server to client | retry_after_ms | (overload) |
 | ERR | server to client | code, text | (error) |
 
-State machine:
-
-    NEW --first valid request--> ACTIVE
-    ACTIVE --SAVE / HEARTBEAT / RESUME--> ACTIVE
-    ACTIVE --SUBMIT committed--> SUBMITTED
-    SUBMITTED --duplicate SUBMIT--> SUBMITTED (same final ACK)
+A session moves NEW → ACTIVE → SUBMITTED. The first valid request makes it ACTIVE; SAVE, HEARTBEAT and RESUME keep it ACTIVE; a committed SUBMIT makes it SUBMITTED. SUBMITTED is one-way, and a duplicate SUBMIT returns the same final ACK.
 
 ### Why an ACK is sent only after the commit
 An ACK is a promise to the student that the answer is safe. If the server acknowledged before the data was on disk, a crash could lose an answer the student believes was saved. The store therefore returns a `Future` that completes only after the COMMIT, and the server sends the ACK after that Future completes. Evidence: `test_hard_kill_loses_no_acknowledged_answer` (both flush modes) and experiment E5, where a hard-killed server lost 0 acknowledged answers in 5 of 5 seeds.
@@ -105,7 +99,7 @@ tests/
 | test_correctness.py | 34 | 17 end-to-end tests, each run on V1 and V3: lifecycle, partial writes, slow reader, duplicates, lost-ACK retry, RESUME, restart, timer, bad frames, unauthorised and unknown requests, 40 concurrent clients with zero lost answers |
 | other tests | 6 in my files | test data and the E3 and E5 experiments run end to end |
 
-Result: `pytest` reported **393 passed** and `ruff check .` passed on Windows 11 with Python 3.14.7. <<FILL: "GitHub Actions (Ubuntu, Python 3.11) ran ruff and pytest on pull request #__ on <date>: all checks passed." Take this from the green check on your pull request.>> A pull request cannot be merged while a check fails.
+Result: `pytest` reported **393 passed** and `ruff check .` passed on Windows 11 with Python 3.14.7. GitHub Actions (Ubuntu, Python 3.11) runs `ruff` and `pytest` on every pull request, and the result for pull request #8 was all checks passed on 13 December 2026. A pull request cannot be merged while a check fails.
 
 ### Failure and recovery experiment (E5)
 200 clients each save 20 answers. About 5% (10 clients) drop the connection right after a SAVE, so their ACK is lost; the V1 server is killed with a hard kill about 5 s in and restarted on the same database; clients reconnect with exponential backoff and jitter, RESUME, and retry the same `seq`. At the end every client checks its answers.
@@ -121,4 +115,4 @@ Result: `pytest` reported **393 passed** and `ruff check .` passed on Windows 11
 No acknowledged answer was lost and none was stored twice in any seed. The measured outage (kill until the server accepted connections) averaged about 3.85 s, and the median client had recovered about 0.1 to 0.5 s after the server came back.
 
 ### Limitations
-Tests and experiments ran on one Windows laptop over loopback with 200 clients (E5) and 2,000 in-process clients (E3), where the load generator and server share one CPU. A laptop SSD may flush faster or slower than an exam server's disk. Synthetic clients do not reproduce real student behaviour. The full results log is in `docs/test_results_member_b.md`.
+Tests and experiments ran on one Windows laptop over loopback with 200 clients (E5) and 2,000 in-process clients (E3), where the load generator and server share one CPU. A laptop SSD may flush faster or slower than an exam server's disk. Synthetic clients do not reproduce real student behaviour. The Nagle demonstration shows no stall on Windows loopback in either capture, and no Linux packet trace was obtained. The full results log is in `docs/test_results_member_b.md`.
