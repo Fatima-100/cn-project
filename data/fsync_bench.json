@@ -4,36 +4,36 @@
   "cpus": 8,
   "n": 200,
   "raw_fsync_ms": {
-    "mean_ms": 2.3752,
-    "p50_ms": 2.2039,
-    "p95_ms": 4.4959,
-    "max_ms": 10.3496,
-    "fsyncs_per_s": 421.0
+    "mean_ms": 2.0819,
+    "p50_ms": 1.793,
+    "p95_ms": 3.8106,
+    "max_ms": 12.0264,
+    "fsyncs_per_s": 480.3
   },
   "sqlite_commit": {
     "batch_1": {
-      "mean_ms": 2.4198,
-      "p50_ms": 2.3678,
-      "p95_ms": 4.754,
-      "max_ms": 10.0582,
-      "fsyncs_per_s": 413.3,
-      "ms_per_answer": 2.4198
+      "mean_ms": 2.1187,
+      "p50_ms": 1.8053,
+      "p95_ms": 3.8938,
+      "max_ms": 6.4018,
+      "fsyncs_per_s": 472.0,
+      "ms_per_answer": 2.1187
     },
     "batch_10": {
-      "mean_ms": 1.6511,
-      "p50_ms": 1.5021,
-      "p95_ms": 3.4442,
-      "max_ms": 3.4442,
-      "fsyncs_per_s": 605.6,
-      "ms_per_answer": 0.1651
+      "mean_ms": 3.014,
+      "p50_ms": 2.7696,
+      "p95_ms": 8.2863,
+      "max_ms": 8.2863,
+      "fsyncs_per_s": 331.8,
+      "ms_per_answer": 0.3014
     },
     "batch_100": {
-      "mean_ms": 2.7584,
-      "p50_ms": 2.5329,
-      "p95_ms": 4.6843,
-      "max_ms": 4.6843,
-      "fsyncs_per_s": 362.5,
-      "ms_per_answer": 0.0276
+      "mean_ms": 4.7638,
+      "p50_ms": 4.1302,
+      "p95_ms": 8.6299,
+      "max_ms": 8.6299,
+      "fsyncs_per_s": 209.9,
+      "ms_per_answer": 0.0476
     }
   }
 }
