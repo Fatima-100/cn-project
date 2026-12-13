@@ -436,11 +436,18 @@ async def run_server(
     import store as store_mod
 
     cfg = config or ServerConfig(host=host, port=port)
+    metrics_inst: Any = metrics_mod.Metrics()
+    try:
+        metrics_inst.inc("server_start", 0)
+    except NotImplementedError:
+        logger.warning("metrics.py is still a stub; falling back to _NullMetrics")
+        metrics_inst = _NullMetrics()
+
     server = ExamAsyncServer(
         session_mgr=session_mod.SessionManager(),
         store=store_mod.AnswerStore("exam.db"),
         protocol=protocol_mod,
-        metrics=metrics_mod.Metrics(),
+        metrics=metrics_inst,
         config=cfg,
     )
     await server.start()
