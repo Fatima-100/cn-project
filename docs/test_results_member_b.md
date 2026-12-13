@@ -221,15 +221,15 @@ Tests per file (from the T1 run):
 
 ---
 
-## T11. Nagle / delayed-ACK packet capture (item 5)
+## T11. Nagle / delayed-ACK measurement (item 5)
 
 - **Task / requirement:** B8, transport item 5
-- **Command:** not run by Member B
-- **Expected result:** a pcap from the Linux lab showing the interaction between a small write and a delayed ACK, with TCP_NODELAY on and off
-- **Actual result:** NOT RUN
-- **Status:** NOT RUN (requested from Member A)
-- **Reason:** my machine is Windows 11. tcpdump cannot capture loopback there, and loopback RTT is too small to show the effect. The realistic path (NAT router, tc netem, ss/nstat capture) exists only in the Linux Docker lab owned by Member A.
-- **Notes:** E3 latency results (T8) show no measurable nodelay effect on loopback.
+- **Command:** `python experiments/e3_nagle_demo.py --port 9100 --mode off --n 100`, then `--mode on`
+- **Expected result:** with Nagle active, each write-write-read request stalls for about the delayed-ACK timer; with TCP_NODELAY it does not
+- **Actual result:** TCP_NODELAY off (Nagle active): mean 0.352 ms, p50 0.325 ms, p95 0.557 ms, max 1.742 ms. TCP_NODELAY on: mean 0.236 ms, p50 0.201 ms, p95 0.540 ms, max 0.844 ms. No stall observed.
+- **Status:** PARTIAL (latency measured, no packet capture)
+- **Evidence file:** results/E3_nagle_demo/
+- **Notes:** Windows 11 loopback. The request is deliberately split into two writes. The Wireshark/Npcap capture on the loopback adapter did not record the demonstration traffic (0 packets captured), so no pcap is available for item 5. A capture on Linux with added delay is still needed for packet-level evidence.
 ---
 ## Summary
 
@@ -245,3 +245,4 @@ Tests per file (from the T1 run):
 | T8 | E3 deadline spike, 5 seeds | group commit about 30 ms against per-save about 4,000–4,200 ms; no measurable nodelay effect on loopback; 0 failures |
 | T9 | Summary tables | generated |
 | T10 | Live demo | 0 lost, Q6 stored once, duplicate SUBMIT harmless |
+| T11 | Nagle / delayed-ACK measurement | no stall on Windows loopback (0.352 ms vs 0.236 ms); no pcap obtained |

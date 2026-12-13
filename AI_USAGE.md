@@ -13,3 +13,4 @@ Per course and team ground rules, core server, persistence, session, and admissi
 | 2026-12-12 | B | Claude | Windows fixes: WAL mode for the sessions DB and tolerant temp-dir cleanup in the E5 script | `session.py`, `experiments/e5_failures.py` |
 | 2026-12-12 | B | Claude | Helper script that turns E3/E5 results into Markdown tables with 95% CI | `experiments/summarize_b.py` |
 | 2026-12-13 | B | Claude | Test-results log format, first draft of report sections 2, 3 and 4 (B10), and viva Q&A draft (S5); text rewritten and checked by Member B | `docs/test_results_member_b.md`, `docs/report_member_b.md`, `docs/viva_member_b.md` |
+| 2026-12-13 | B | Claude | Nagle / delayed-ACK demonstration script and wording of the item-5 text from my own measurements | `experiments/e3_nagle_demo.py`, `docs/report_member_b.md`, `docs/test_results_member_b.md` |
