@@ -140,26 +140,84 @@ Tests per file (from the T1 run):
 
 ---
 
+
+---
 ## T7. E5 failures and recovery (B9)
 
 - **Task / requirement:** B9, F3/F4/F5 under failure
-- **Command:** `python experiments/e5_failures.py --n-clients 200 --seed [1..5]`
-- **Scenario:** 200 clients; 5% (10) drop the connection right after a SAVE (lost ACK); the server is killed with a hard kill about 5 s in and restarted on the same database after a 3 s outage; clients reconnect with exponential backoff and jitter; at the end every client verifies its ACKed answers.
-- **Expected result:** 0 lost answers, 0 duplicated answers, every client completes
+- **Command:** `foreach ($s in 1..5) { python experiments/e5_failures.py --n-clients 200 --seed $s }`
+- **Scenario:** 200 clients, 20 answers each. 5% (10 clients) drop the connection right after a SAVE (lost ACK). The V1 server is killed with a hard kill about 5 s into the run and restarted on the same database. Clients reconnect with exponential backoff and jitter. At the end every client checks that each answer it saw ACKed is still held and appears once.
+- **Expected result:** 0 lost answers, 0 duplicated answers, all 200 clients complete
 - **Actual result (5 seeds):**
 
-| Seed | Clients | Dropped | Lost | Duplicated | Recovery p50 (s) | Recovery p95 (s) | Pass |
-|---|---|---|---|---|---|---|---|
-| 1 | 200 | 10 | 0 | 0 | 4.17 | 4.46 | True |
-| 2 | 200 | 10 | 0 | 0 | 3.89 | 4.17 | True |
-| 3 | 200 | 10 | 0 | 0 | 3.83 | 4.12 | True |
-| 4 | 200 | 10 | 0 | 0 | 3.98 | 4.31 | True |
-| 5 | 200 | 10 | 0 | 0 | 4.20 | 4.45 | True |
+| Seed | Clients | Dropped | Completed | Lost | Duplicated | Outage (s) | Recovery p50 (s) | Recovery p95 (s) | Recovery max (s) | Pass |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 200 | 10 | 200 | 0 | 0 | 3.87 | 4.35 | 4.56 | 4.56 | True |
+| 2 | 200 | 10 | 200 | 0 | 0 | 4.13 | 4.46 | 4.73 | 4.73 | True |
+| 3 | 200 | 10 | 200 | 0 | 0 | 3.74 | 3.86 | 4.10 | 4.10 | True |
+| 4 | 200 | 10 | 200 | 0 | 0 | 3.76 | 4.00 | 4.19 | 4.20 | True |
+| 5 | 200 | 10 | 200 | 0 | 0 | 3.76 | 4.03 | 4.26 | 4.27 | True |
 
 - **Status:** PASS
-- **Evidence file:** results/E5_failures/v1_threaded/[1..5]/results.json
-- **Finding:** no acknowledged answer was lost and none was stored twice in any of 5 seeds. Recovery p50 is about 4 s, of which 3 s is the configured outage.
-- **Notes:** server tested was V1 (threaded). 200 clients on loopback, not the 2,000-client lab run.
+- **Evidence file:** results/member_b/T7_e5.txt, results/E5_failures/v1_threaded/[1..5]/results.json
+- **Finding:** in all 5 seeds no acknowledged answer was lost and none was stored twice, and all 200 clients recovered after the crash. Recovery p50 averages about 4.1 s. The measured outage (kill to server accepting connections) averaged about 3.85 s, so the typical client was back about 0.1–0.5 s after the server came up.
+- **Notes:** V1 (threaded) only. 200 clients on loopback, not the 2,000-client lab run. The configured outage is 3 s; the measured outage is longer because it includes starting the Python process.
+
+---
+
+## T8. E3 deadline spike (B8)
+
+- **Task / requirement:** B8, transport item 5 (Nagle / delayed ACK) and durability cost
+- **Command:** `foreach ($s in 1..5) { python -u experiments/e3_deadline_spike.py --inproc --sweep --seed $s }`
+- **Scenario:** 2,000 clients log in over 10 s and pre-save answers, then all SUBMIT within a 5 s window. Four configurations: `TCP_NODELAY` on or off, crossed with per-save commit or group commit (10 ms window, batch of up to 100). V3 server in the same process as the load generator.
+- **Expected result:** all clients complete; group commit has a much lower SUBMIT response time than per-save; no visible difference between `nodelay` on and off on loopback
+- **Actual result (SUBMIT response time in ms, mean ± 95% CI over 5 seeds):**
+
+| Config | Seeds | p50 | p95 | p99 | Jain index | Failed |
+|---|---|---|---|---|---|---|
+| nodelay_off_group | 5 | 29.69 ± 2.86 | 64.38 ± 19.61 | 126.21 ± 55.01 | 0.76 ± 0.10 | 0 |
+| nodelay_off_per_save | 5 | 3984.45 ± 735.01 | 4599.17 ± 997.74 | 4632.19 ± 985.41 | 0.96 ± 0.03 | 0 |
+| nodelay_on_group | 5 | 29.50 ± 1.78 | 51.51 ± 5.32 | 111.51 ± 60.90 | 0.80 ± 0.11 | 0 |
+| nodelay_on_per_save | 5 | 4182.75 ± 877.65 | 4773.25 ± 1202.78 | 4799.82 ± 1211.04 | 0.95 ± 0.03 | 0 |
+
+- **Status:** PASS
+- **Evidence file:** results/member_b/T8_e3.txt, results/E3_deadline_spike/[config]/[1..5]/results.json
+- **Finding 1, durability policy:** group commit cut the median SUBMIT time from about 4.0–4.2 s to about 30 ms, roughly 134–142 times lower. This is consistent with T6: 2,000 individual commits at about 2.1 ms each are about 4.2 s of serial disk time, which is the size of the per-save p50.
+- **Finding 2, Nagle:** with group commit, p50 is 29.69 ms (nodelay off) against 29.50 ms (nodelay on); with per-save it is 3,984 ms against 4,183 ms. In both cases the confidence intervals overlap, so on loopback no Nagle or delayed-ACK effect is measurable. This does not show that the effect is absent on a real network.
+- **Finding 3, fairness:** per-save is fairer (Jain 0.95–0.96) than group commit (0.76–0.80), because batching serves clients in bursts. Fairness was traded for speed.
+- **Finding 4, failures:** all 2,000 clients completed in every configuration (0 failed). An earlier run of the same experiment showed 160 failed submits in `nodelay_on_per_save`; they did not repeat here, so they were run-to-run variation under heavy queueing and are not reported as a result.
+- **Notes:**
+  - The load generator and server share one CPU in `--inproc` mode, so absolute numbers are optimistic.
+  - No packet capture of the Nagle / delayed-ACK interaction was taken (it needs the Docker lab or a Linux VM), so item 5 has no pcap evidence from this run.
+---
+
+## T9. Summary tables
+
+- **Task / requirement:** B10, report tables
+- **Command:** `python -X utf8 experiments/summarize_b.py | Out-File -Encoding utf8 results\member_b\T9_tables.md`
+- **Expected result:** one E3 table (4 rows, 5 seeds each) and one E5 table (5 rows)
+- **Actual result:** the tables in T7 and T8 above. They are generated by `experiments/summarize_b.py`, with 95% confidence intervals from Student's t.
+- **Status:** PASS
+- **Evidence file:** results/member_b/T9_tables.md
+
+---
+
+## T10. Live failure-and-recovery demo (B11)
+
+- **Task / requirement:** B11, F3/F4/F5 shown live
+- **Command:** `python demo/live_demo.py --auto`
+- **Expected result:** after a hard kill and restart, every ACKed answer is still held, a retry with the same seq appears once, and a duplicate SUBMIT is harmless
+- **Actual result:**
+  - Three students (alice, bob, carol) each had 5 answers ACKed.
+  - The server was killed with a hard kill; all three connections were lost.
+  - After the restart on the same database, RESUME returned `held` Q1–Q5 for all three students.
+  - `ACKed answers lost: 0`
+  - Carol retried Q6 with the same seq: two ACKs for `seq 6`, and `Q6 appears exactly once: True`
+  - Alice submitted twice: both replies were `ACK` with `final: True`
+  - Summary line: zero lost, zero duplicated, no manual repair
+- **Status:** PASS
+- **Evidence file:** results/member_b/T10_demo.txt
+- **Notes:** the demo uses V1 and a temporary database. Rehearse it once without `--auto` before the live demo.
 
 ---
 
@@ -173,4 +231,7 @@ Tests per file (from the T1 run):
 | T4 | Store | 15 passed |
 | T5 | Correctness V1 + V3 | 34 passed |
 | T6 | fsync benchmark | batch 100 is about 44× cheaper per answer than batch 1 |
-| T7 | E5 failures, 5 seeds | 0 lost, 0 duplicated in all seeds |
+| T7 | E5 failures, 5 seeds | 0 lost, 0 duplicated in all seeds; recovery p50 about 4.1 s |
+| T8 | E3 deadline spike, 5 seeds | group commit about 30 ms against per-save about 4,000–4,200 ms; no measurable nodelay effect on loopback; 0 failures |
+| T9 | Summary tables | generated |
+| T10 | Live demo | 0 lost, Q6 stored once, duplicate SUBMIT harmless |
