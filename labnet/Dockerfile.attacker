@@ -14,4 +14,4 @@ COPY labnet/preflight_isolation.sh /usr/local/bin/preflight_isolation.sh
 RUN chmod +x /usr/local/bin/preflight_isolation.sh
 
 # Security lab rule: refuse to start if internet is reachable
-ENTRYPOINT ["/bin/bash", "-c", "/usr/local/bin/preflight_isolation.sh && exec sleep infinity"]
+CMD ["/bin/bash", "-c", "/usr/local/bin/preflight_isolation.sh && exec sleep infinity"]
