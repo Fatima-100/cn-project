@@ -231,6 +231,17 @@ Tests per file (from the T1 run):
 - **Evidence file:** results/nagle_nodelay_off.pcapng, results/nagle_nodelay_on.pcapng, results/E3_nagle_demo/
 - **Notes:** Windows 11 loopback with Npcap. The request is deliberately split into two writes (write-write-read); the normal protocol sends each frame in one write. Capturing adds overhead, so latencies under capture are slightly higher. `results/` is git-ignored, so the captures are shared by chat, not through git. A Linux capture with added delay is still needed to see the effect.
 ---
+## T12. Clean-machine reproduction
+
+- **Task / requirement:** A12, reproducibility
+- **Command:** fresh `git clone`, new virtual environment, `pip install -e ".[dev]"`, `pytest -q`, `python data/gen_data.py`, `python experiments/e5_failures.py --n-clients 50 --seed 1`
+- **Expected result:** all tests pass; E5 passes with 0 lost and 0 duplicated
+- **Actual result:** 393 passed; E5: lost 0, duplicated 0
+- **Status:** PASS
+- **Notes:** fresh clone of the repository into a new folder with a new virtual environment, then deleted
+
+---
+
 ## Summary
 
 | Test | Area | Result |
@@ -246,3 +257,4 @@ Tests per file (from the T1 run):
 | T9 | Summary tables | generated |
 | T10 | Live demo | 0 lost, Q6 stored once, duplicate SUBMIT harmless |
 | T11 | Nagle / delayed-ACK packet capture | no stall on Windows loopback: body followed header within 0.055 ms (Nagle active) and 0.168 ms (TCP_NODELAY) in 101 requests each |
+| T12 | Clean-machine reproduction | 393 passed; E5 lost 0, duplicated 0 |
