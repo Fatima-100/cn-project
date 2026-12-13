@@ -27,7 +27,7 @@ All 2,000 clients submit within 5 seconds, with `TCP_NODELAY` on or off and with
 With group commit the p50 is 29.69 ms with Nagle on and 29.50 ms with `TCP_NODELAY`; with per-save it is 3,984 ms against 4,183 ms. In both cases the confidence intervals overlap, so **we could not measure a Nagle or delayed-ACK effect on loopback**. This does not show that the effect is absent on a real network, where round-trip times are much longer than on loopback. The large difference comes from the commit policy: group commit lowered the median by roughly 134 to 142 times. Per-save was fairer (Jain 0.95 to 0.96) than group commit (0.76 to 0.80).
 
 ### Evidence gap
-No packet capture of the Nagle and delayed-ACK interaction was taken, because the experiments ran on a Windows machine and the Linux Docker lab with tcpdump was not used for this run; item 5 therefore rests on the latency measurements above only.
+No packet capture of the Nagle and delayed-ACK interaction is included. Experiment E3 was run in-process on a Windows 11 laptop over loopback, where tcpdump cannot capture local traffic and the round-trip time is microseconds, so a delayed-ACK stall would not appear even if captured. The evidence needs the Linux Docker lab (NAT router, tc netem delay, ss/nstat/tcpdump capture), which is owned by Member A. A capture was requested from that lab; <<FILL: either "it is attached as ..." or "it was not available before submission">>. Item 5 therefore rests on the latency measurements above, which show no measurable difference between TCP_NODELAY on and off on loopback.
 
 References: RFC 896; RFC 1122; RFC 9293; SQLite documentation, "Write-Ahead Logging" (sqlite.org/wal.html) and "PRAGMA synchronous" (sqlite.org/pragma.html).
 

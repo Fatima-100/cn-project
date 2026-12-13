@@ -221,6 +221,16 @@ Tests per file (from the T1 run):
 
 ---
 
+## T11. Nagle / delayed-ACK packet capture (item 5)
+
+- **Task / requirement:** B8, transport item 5
+- **Command:** not run by Member B
+- **Expected result:** a pcap from the Linux lab showing the interaction between a small write and a delayed ACK, with TCP_NODELAY on and off
+- **Actual result:** NOT RUN
+- **Status:** NOT RUN (requested from Member A)
+- **Reason:** my machine is Windows 11. tcpdump cannot capture loopback there, and loopback RTT is too small to show the effect. The realistic path (NAT router, tc netem, ss/nstat capture) exists only in the Linux Docker lab owned by Member A.
+- **Notes:** E3 latency results (T8) show no measurable nodelay effect on loopback.
+---
 ## Summary
 
 | Test | Area | Result |
