@@ -1,32 +1,86 @@
 #!/usr/bin/env bash
-# Task A12 (draft): Reproducible end-to-end experiment runner.
-# Stores raw output under results/<exp>/<config>/<seed>/ with an environment snapshot.
+# Task A12: Reproducible end-to-end experiment runner.
+# Runs available experiments (E2, E3, E4, E5, E7) across 5 seeds with environment snapshots
+# stored under results/<exp>/<config>/<seed>/.
+#
+# Usage:
+#   ./run_all.sh                    # runs default 5-seed suite against 10.10.40.10:9000
+#   ./run_all.sh e2                 # runs only E2
+#   HOST=127.0.0.1 SEEDS="1 2" ./run_all.sh e4
 set -euo pipefail
 
-CONFIG_FILE="${1:-experiments/configs/example.yaml}"
+TARGET="${1:-all}"
+HOST="${HOST:-10.10.40.10}"
+PORT="${PORT:-9000}"
 SEEDS="${SEEDS:-1 2 3 4 5}"
 
-if [[ ! -f "${CONFIG_FILE}" ]]; then
-    echo "ERROR: Config file not found: ${CONFIG_FILE}" >&2
-    exit 1
+run_e2() {
+    echo "[run_all] === E2: Start-of-exam burst (seeds: ${SEEDS}) ==="
+    for SEED in ${SEEDS}; do
+        python3 experiments/e2_burst.py \
+            --config experiments/configs/e2_burst_10s.yaml \
+            --host "${HOST}" --port "${PORT}" --seed "${SEED}"
+    done
+}
+
+run_e3() {
+    echo "[run_all] === E3: Deadline spike (Member B) ==="
+    if [[ -f experiments/e3_deadline_spike.py ]]; then
+        python3 experiments/e3_deadline_spike.py --config experiments/configs/e3_deadline_spike.yaml
+    fi
+}
+
+run_e4() {
+    echo "[run_all] === E4: TIME_WAIT and connection reuse (seeds: ${SEEDS}) ==="
+    for MODE in persistent short_lived; do
+        for SEED in ${SEEDS}; do
+            python3 experiments/e4_timewait.py \
+                --config experiments/configs/e4_timewait.yaml \
+                --host "${HOST}" --port "${PORT}" --mode "${MODE}" --seed "${SEED}"
+        done
+    done
+}
+
+run_e5() {
+    echo "[run_all] === E5: Failures and recovery (Member B) ==="
+    if [[ -f experiments/e5_failures.py ]]; then
+        python3 experiments/e5_failures.py --config experiments/configs/e5_failures.yaml
+    fi
+}
+
+run_e7() {
+    echo "[run_all] === E7: Security hardening (isolated lab only, seeds: ${SEEDS}) ==="
+    bash labnet/preflight_isolation.sh
+    for SEED in ${SEEDS}; do
+        python3 experiments/e7_security.py \
+            --config experiments/configs/e7_security.yaml \
+            --host "${HOST}" --port "${PORT}" --seed "${SEED}"
+    done
+}
+
+# Save top-level environment snapshot
+mkdir -p results
+if [[ -f labnet/env_report.sh ]]; then
+    bash labnet/env_report.sh results/env_snapshot_latest.txt || true
 fi
 
-EXP_NAME=$(python3 -c "import yaml; d=yaml.safe_load(open('${CONFIG_FILE}')); print(d.get('experiment', 'exp'))")
-CFG_NAME=$(basename "${CONFIG_FILE}" .yaml)
+case "${TARGET}" in
+    all)
+        run_e2
+        run_e4
+        run_e7
+        run_e3
+        run_e5
+        ;;
+    e2) run_e2 ;;
+    e3) run_e3 ;;
+    e4) run_e4 ;;
+    e5) run_e5 ;;
+    e7) run_e7 ;;
+    *)
+        echo "Usage: $0 [all|e2|e3|e4|e5|e7]" >&2
+        exit 2
+        ;;
+esac
 
-echo "[run_all] Experiment=${EXP_NAME} Config=${CFG_NAME} Seeds=(${SEEDS})"
-
-for SEED in ${SEEDS}; do
-    OUT_DIR="results/${EXP_NAME}/${CFG_NAME}/${SEED}"
-    mkdir -p "${OUT_DIR}"
-    cp "${CONFIG_FILE}" "${OUT_DIR}/config.yaml"
-    echo "[run_all] Running seed=${SEED} -> ${OUT_DIR}"
-    # Environment snapshot (host or container)
-    if [[ -x labnet/env_report.sh ]]; then
-        bash labnet/env_report.sh "${OUT_DIR}/env_snapshot.txt" || true
-    fi
-    # Placeholder hook: invoke loadgen/launcher.py once Member C completes C2/C3
-    echo "[run_all] Ready to invoke loadgen/launcher.py --config ${CONFIG_FILE} --seed ${SEED} --out ${OUT_DIR}"
-done
-
-echo "[run_all] Done."
+echo "[run_all] Completed target='${TARGET}'."
