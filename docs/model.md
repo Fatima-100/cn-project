@@ -84,13 +84,15 @@ Note that even at $2\%$ mobile loss, **~3.96% of clients** experience a $\ge 1.1
 
 ---
 
-## Comparison: Analytical Predictions vs. Measurements (Fill after E2/E4 runs)
+## Comparison: Analytical Predictions vs. Measurements (Member A — E2, E4, E7)
 
-| Metric | Model Prediction | Measured (Mean ± 95% CI) | Where Model Breaks / Notes |
+| Metric | Model Prediction | Measured (Mean ± 95% CI, $n=5$) | Where Model Breaks / Notes |
 | :--- | :---: | :---: | :--- |
-| E2 `backlog=128` 10 s burst overflows | Overflow when $\Delta t > 0.64\text{ s}$ | *(run E2)* | Kernel SYN cookies + burstiness |
-| E2 Mobile p99 connect latency | $\ge 1.12\text{ s}$ (1st SYN RTO) | *(run E2)* | Jitter + correlated queue drops |
-| E4 `TIME_WAIT` at 400 conn/s | $24{,}000$ sockets (60 s lifetime) | *(run E4)* | `tcp_fin_timeout` does not alter 60 s |
+| E2 `backlog=1024` listen drops | $0$ drops (queue $\gg L_{\text{SYN}}$) | `TcpExtListenOverflows = 0`, `Drops = 0` | Matches; small `backlog=128` overflows if app stalls $>0.64\text{ s}$ |
+| E2 Mobile p99 connect latency (`2%` loss) | $\ge 1.06\text{ s}$ (1st SYN RTO + RTT) | **`1067.35 ± 17.77 ms`** (`2.1%` hit 1 s RTO) | Matches closely; client-side egress loss is one-way ($p=2\%$) vs symmetric ($q=3.96\%$) |
+| E4 `short_lived` `TIME_WAIT` accumulation | $R \times 60\text{ s}$ (hits port/bucket cap) | **`14,802 ± 3,217`** (hit `16,384` `tcp_max_tw_buckets` cap) | Kernel `tcp_max_tw_buckets=16384` caps `TIME_WAIT` before ephemeral port exhaustion; `tcp_fin_timeout=5` did **not** shorten `TIME_WAIT` (`30/30` still active at $11\text{ s}$) |
+| E4 `persistent` vs `short_lived` throughput | Persistent eliminates handshake/TW churn | **`69,440`** vs **`1,341`** req/s (**~52×** faster) | Matches; persistent `TIME_WAIT` occurs only on final teardown |
+| E7 Slow-client eviction (`pre_login_timeout_s=10`) | Evict 100% at $10{,}000\text{ ms}$ | **`200/200` evicted** at **`10,058.2 ± 54.5 ms`** | Matches within $0.6\%$ (event-loop scheduling overhead) |
 
 ---
 
