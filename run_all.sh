@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Task A12: Reproducible end-to-end experiment runner.
-# Runs available experiments (E2, E3, E4, E5, E7) across 5 seeds with environment snapshots
-# stored under results/<exp>/<config>/<seed>/.
+# Runs available experiments (E1, E2, E3, E4, E5, E7) across 5 seeds with environment
+# snapshots under results/<exp>/<config>/<seed>/ and invokes experiments/process.py.
 #
 # Usage:
-#   ./run_all.sh                    # runs default 5-seed suite against 10.10.40.10:9000
+#   ./run_all.sh                    # runs E1, E2, E3, E4, E5, E7 + processing
 #   ./run_all.sh e2                 # runs only E2
+#   ./run_all.sh process            # aggregates existing results/ into tables + plots
 #   HOST=127.0.0.1 SEEDS="1 2" ./run_all.sh e4
 set -euo pipefail
 
@@ -13,6 +14,13 @@ TARGET="${1:-all}"
 HOST="${HOST:-10.10.40.10}"
 PORT="${PORT:-9000}"
 SEEDS="${SEEDS:-1 2 3 4 5}"
+
+run_e1() {
+    echo "[run_all] === E1: Concurrency comparison (Member C) ==="
+    if [[ -f experiments/e1_concurrency.py ]]; then
+        python3 experiments/e1_concurrency.py --config experiments/configs/e1_concurrency.yaml
+    fi
+}
 
 run_e2() {
     echo "[run_all] === E2: Start-of-exam burst (seeds: ${SEEDS}) ==="
@@ -58,6 +66,15 @@ run_e7() {
     done
 }
 
+run_process() {
+    echo "[run_all] === Processing results with experiments/process.py ==="
+    for EXP_DIR in results/E1_concurrency results/E2_burst_10s results/E4_timewait results/E7_security; do
+        if [[ -d "${EXP_DIR}" ]]; then
+            python3 experiments/process.py "${EXP_DIR}" || true
+        fi
+    done
+}
+
 # Save top-level environment snapshot
 mkdir -p results
 if [[ -f labnet/env_report.sh ]]; then
@@ -66,19 +83,23 @@ fi
 
 case "${TARGET}" in
     all)
+        run_e1
         run_e2
         run_e4
         run_e7
         run_e3
         run_e5
+        run_process
         ;;
+    e1) run_e1 ;;
     e2) run_e2 ;;
     e3) run_e3 ;;
     e4) run_e4 ;;
     e5) run_e5 ;;
     e7) run_e7 ;;
+    process) run_process ;;
     *)
-        echo "Usage: $0 [all|e2|e3|e4|e5|e7]" >&2
+        echo "Usage: $0 [all|e1|e2|e3|e4|e5|e7|process]" >&2
         exit 2
         ;;
 esac
