@@ -9,3 +9,5 @@
 | Docker / Docker Compose | Host runtime | Apache-2.0 | `labnet/` | Isolated multi-network testbed |
 | `iproute2` (`tc`, `ss`, `nstat`), `tcpdump`, `iperf3`, `sysstat` (`pidstat`) | Linux container packages | GPL-2.0 / BSD | `labnet/` | Path emulation and kernel/packet evidence capture |
 | `hping3`, `scapy` | Attacker container only | GPL-2.0 | `labnet/` (isolated E7 only) | Controlled SYN-flood and slow-client hardening tests |
+| `psutil` | `>=5` (E1 only, optional) | BSD-3-Clause | `experiments/e1_concurrency.py` | Server CPU, memory, thread and handle sampling during E1 |
+| `matplotlib` | `>=3.8` | Matplotlib (PSF-based) | `experiments/process.py` | Result plots (CDFs, scaling and bar charts); optional, skipped if missing |
