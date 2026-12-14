@@ -1,0 +1,17 @@
+experiment: E8_tcp_tuning
+server_model: v3_async
+n_clients: 10
+arrival_s: 2
+seed: 1
+rcvbuf_bytes: 16384      # small receive buffer vs default 131072
+slow_reader_delay_ms: 20
+flush_mode:
+  policy: group
+  window_ms: 10
+  max_batch: 100
+nodelay: true
+backlog: 1024
+profile_mix:
+  campus: 0.0
+  broadband: 0.0
+  mobile: 1.0

@@ -1,0 +1,20 @@
+experiment: E6_heterogeneous
+server_model: v3_async
+n_clients: 60
+arrival_s: 5
+seed: 1
+heartbeat_interval_s: 2.0
+heartbeat_miss_limit: 2
+keepalive_idle_s: 60
+keepalive_intvl_s: 10
+keepalive_cnt: 3
+flush_mode:
+  policy: group
+  window_ms: 10
+  max_batch: 100
+nodelay: true
+backlog: 1024
+profile_mix:
+  campus: 0.50
+  broadband: 0.30
+  mobile: 0.20
