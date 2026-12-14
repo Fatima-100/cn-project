@@ -56,6 +56,14 @@ run_e5() {
     fi
 }
 
+run_e6() {
+    echo "[run_all] === E6: Heterogeneous clients & dead-peer detection (seeds: ${SEEDS}) ==="
+    for SEED in ${SEEDS}; do
+        python3 experiments/e6_heterogeneous.py \
+            --host "${HOST}" --port "${PORT}" --group campus --clients 20 --seed "${SEED}"
+    done
+}
+
 run_e7() {
     echo "[run_all] === E7: Security hardening (isolated lab only, seeds: ${SEEDS}) ==="
     bash labnet/preflight_isolation.sh
@@ -66,9 +74,20 @@ run_e7() {
     done
 }
 
+run_e8() {
+    echo "[run_all] === E8: TCP buffers, flow control & congestion control (seeds: ${SEEDS}) ==="
+    for SEED in ${SEEDS}; do
+        python3 experiments/e8_tcp_tuning.py \
+            --host "${HOST}" --port "${PORT}" --label fast_default_buf --seed "${SEED}"
+        python3 experiments/e8_tcp_tuning.py \
+            --host "${HOST}" --port "${PORT}" --label slow_small_buf \
+            --rcvbuf 16384 --slow-delay-ms 15 --seed "${SEED}"
+    done
+}
+
 run_process() {
     echo "[run_all] === Processing results with experiments/process.py ==="
-    for EXP_DIR in results/E1_concurrency results/E2_burst_10s results/E4_timewait results/E7_security; do
+    for EXP_DIR in results/E1_concurrency results/E2_burst_10s results/E4_timewait results/E6_heterogeneous results/E7_security results/E8_tcp_tuning; do
         if [[ -d "${EXP_DIR}" ]]; then
             python3 experiments/process.py "${EXP_DIR}" || true
         fi
@@ -86,7 +105,9 @@ case "${TARGET}" in
         run_e1
         run_e2
         run_e4
+        run_e6
         run_e7
+        run_e8
         run_e3
         run_e5
         run_process
@@ -96,10 +117,12 @@ case "${TARGET}" in
     e3) run_e3 ;;
     e4) run_e4 ;;
     e5) run_e5 ;;
+    e6) run_e6 ;;
     e7) run_e7 ;;
+    e8) run_e8 ;;
     process) run_process ;;
     *)
-        echo "Usage: $0 [all|e1|e2|e3|e4|e5|e7|process]" >&2
+        echo "Usage: $0 [all|e1|e2|e3|e4|e5|e6|e7|e8|process]" >&2
         exit 2
         ;;
 esac

@@ -1,0 +1,123 @@
+# Scalable Online-Exam Server (2,000 Students): Transport-Layer Design, Load Testing, and Hardening
+
+**Course:** Computer Networks — Assignment 3  
+**Team:** Member A (`Fatima Sajid`, Tech Lead & Infrastructure), Member B (`Umm-e-Aimen`, Protocol, Persistence & Correctness), Member C (`Manahil Amin`, Load Generation, Metrics & Analysis)  
+**Repository:** https://github.com/Fatima-100/cn-project  
+**Release Tag:** `v1.0`
+
+---
+
+## §1 Problem Analysis and Stakeholders
+
+An online university exam with $N = 2{,}000$ concurrent students exhibits sharp, predictable transport-layer stress phases:
+1. **Start-of-exam burst:** 2,000 students log in and download a ~200 KB question paper within 10–60 s (up to 200 conn/s), stressing the TCP SYN and accept queues.
+2. **Steady-state auto-save:** persistent sessions auto-save answers every ~30 s (~66.7 writes/s) across three heterogeneous networks: campus NAT lab (50%, 100 Mbps / 2 ms / 0% loss, sharing one public IP), home broadband (30%, 10 Mbps / 15 ms / 0.1% loss), and mobile (20%, 2 Mbps / 60 ms ± 20 ms / 2% loss).
+3. **Deadline spike:** up to 2,000 `SUBMIT` requests in the final 5 s (400 durable writes/s), where Nagle/delayed-ACK interactions and per-save `fsync` serialization can cause multi-second tail stalls.
+4. **Failures and abuse:** transient mobile disconnects (5%), mid-exam server crashes, SYN floods, slow-client hold-open attacks, and NAT collateral damage under naive per-IP rate limits.
+
+| Stakeholder | Primary Requirement | Conflicting Tension |
+| :--- | :--- | :--- |
+| Students (Campus NAT) | Fast login & saves without being blocked by shared NAT IP | Conflicts with strict per-IP rate limits |
+| Students (Mobile) | Reliable `RESUME` and zero lost answers despite 2% loss | Conflicts with aggressive idle timeouts |
+| Exam Administrators | Zero lost/duplicated answers (`fsync` durability), authoritative timer | Conflicts with low-latency deadline spike |
+| Infrastructure / Ops | Bounded CPU/RAM/FDs on modest hardware (`2 CPU, 2 GB RAM`) | Conflicts with thread-per-connection (V1) |
+| Security Team | Availability under SYN floods and slow-client attacks | Conflicts with NAT fairness |
+| Grader / Auditors | Reproducible 5-seed data, pcaps, counters, honest limitations | Requires automated, isolated lab runs |
+
+---
+
+## §2 Transport-Layer Background (Items 1–8)
+
+- **Items 1 & 2 (Listen Backlog, SYN Queue & SYN Retransmissions — RFC 9293 §3.5, RFC 4987, RFC 6298):** Linux maintains a SYN queue (`tcp_max_syn_backlog`) for half-open `SYN-RECV` sockets and an accept queue (`min(backlog, somaxconn)`) for completed handshakes awaiting `accept()`. Overflows drop final `ACK`s (`TcpExtListenOverflows`, `TcpExtListenDrops`), triggering exponential SYN retransmission backoff (~1 s, 3 s, 7 s). SYN cookies (`tcp_syncookies=1`, RFC 4987) prevent SYN-queue memory exhaustion at the cost of disabling TCP window scaling/SACK when triggered.
+- **Items 3 & 8 (`TIME_WAIT`, Port Exhaustion & Connection Reuse — RFC 9293 §3.5):** The active closer holds closed 4-tuples in `TIME_WAIT` for $2 \cdot \text{MSL}$ (`TCP_TIMEWAIT_LEN = 60 s` hardcoded on Linux; `net.ipv4.tcp_fin_timeout` governs `FIN-WAIT-2`, **not** `TIME_WAIT`). Short-lived connections exhaust ephemeral ports (28,232 ports → max ~470 conn/s per IP) and saturate `tcp_max_tw_buckets`. Persistent TCP connections eliminate `TIME_WAIT` churn.
+- **Item 4 (Keep-Alive vs Application Heartbeat — RFC 1122 §4.2.3.6):** Kernel `SO_KEEPALIVE` (`TCP_KEEPIDLE=60, TCP_KEEPINTVL=10, TCP_KEEPCNT=3`) takes 90 s to detect a silent half-open peer; application-level `HEARTBEAT` detects dead peers in seconds and keeps NAT translation tables warm.
+- **Item 5 (Nagle's Algorithm & Delayed ACK — RFC 896, RFC 1122 §4.2.3.2):** Under write-write-read patterns (4-byte header + JSON body), Nagle holds the second write until the first is ACKed while Linux delays the standalone ACK by ~40 ms, causing a ~40 ms stall per request. Setting `TCP_NODELAY=1` (or coalescing writes) eliminates this stall.
+- **Items 6 & 7 (Socket Buffers, Flow Control & Congestion Control — RFC 9293, RFC 9438 CUBIC):** TCP's advertised receive window (`SO_RCVBUF` / `rcv_wnd`) exerts backpressure on fast senders when a slow reader fills `Recv-Q`. Under mobile 2% packet loss, CUBIC reduces `cwnd` and triggers retransmissions/RTO backoff, lowering effective throughput.
+
+---
+
+## §3 System and Protocol Design
+
+- **Framing (`protocol.py`):** 4-byte big-endian unsigned length prefix + UTF-8 JSON body; strict 64 KB maximum frame check before buffering; 16 KB chunked question paper (`PAPER_CHUNK {i, n, data}`).
+- **Protocol State Machine (`docs/protocol.md`, `session.py`):** `NEW → ACTIVE → SUBMITTED`. Messages: `LOGIN/LOGIN_OK`, `GET_PAPER/PAPER_CHUNK`, `SAVE/ACK`, `HEARTBEAT/ACK`, `SUBMIT/ACK(final:true)`, `RESUME/RESUME_OK`, `BUSY {retry_after_ms}`, `ERR {code, text}`.
+- **Idempotency & Durability (`store.py`):** SQLite `WAL` mode with `synchronous=FULL` and `UNIQUE(session, qid)` using `ON CONFLICT DO UPDATE ... WHERE excluded.seq > answers.seq`. A single writer thread batches commits (`group` mode: `window_ms=10, max_batch=100` vs `per_save`), completing each `Future` **only after** the durable `COMMIT`. Server timers persist an absolute deadline and use `time.monotonic()` at runtime.
+- **Concurrency Models:** V3 (`server_async.py`, chosen design: single-process `asyncio` + group-commit `Future`s), V1 (`server_threaded.py`, thread-per-connection baseline), and V2 (`server_pool.py`, bounded thread pool demonstrating pinned-worker starvation).
+- **NAT-Aware Hardening (`limits.py`):** Global connection cap (`3,000` = 1.5× load), loose pre-login per-IP cap (`300`, protecting 100-student NAT labs), pre-login deadline (`10 s`), per-session token bucket, one-connection-per-session replacement, per-student login throttle, and priority shedding (**never shed `SUBMIT` or `RESUME`**; shed `LOGIN` first with `BUSY`).
+
+---
+
+## §4 Implementation and Automated Testing
+
+- **Test Suite:** **410+ automated tests** (`pytest`) + `ruff` lint run on every PR in GitHub Actions (`.github/workflows/ci.yml`), covering byte-boundary framing (`test_protocol.py`), session/timer monotonicity (`test_sessions.py`), `kill -9` durability (`test_store.py`), V1 & V3 correctness (`test_correctness.py`), NAT-aware limits (`test_limits.py`), V3 async lifecycle & group-commit ACK ordering (`test_server_async.py`), V2 worker starvation (`test_remaining_tasks.py`), loadgen/metrics/processing (`test_loadgen.py`, `test_metrics.py`, `test_process.py`, `test_e1.py`), and E2/E4/E7 helpers (`test_experiments_a.py`).
+- **Clean-Machine Reproduction:** Verified on a fresh clone (393+ passed, E5 lost = 0, duplicated = 0).
+
+---
+
+## §5 Experimental Setup and Methodology
+
+- **Isolated Docker Lab (`labnet/docker-compose.yml`):** Docker Engine 29.8.2 on WSL2 Linux kernel `6.18.33.2-microsoft-standard-WSL2`. `exam_server` constrained to `2.0 CPUs, 2 GB RAM, nofile=65536`. Four bridge networks (`lab_net` 10.10.10.0/24 behind `MASQUERADE` NAT router `10.10.40.2`, `hostel_net` 10.10.20.0/24, `mobile_net` 10.10.30.0/24, `server_net` 10.10.40.0/24) with bridge masquerading disabled and default routes stripped; `tcpdump` sidecar shares `exam_server`'s network namespace.
+- **Path Profiles (`labnet/apply_profile.sh`):** `campus` (100 Mbps, 2 ms, 0%), `broadband` (10 Mbps, 15 ms, 0.1%), `mobile` (2 Mbps, 60 ms ± 20 ms, 2%). Verified with `tc qdisc`, `ping`, and `iperf3`.
+- **Load-Generator Validation (C4, `docs/loadgen_validation.md`):** 500 concurrent clients against a null ACK server in Linux container achieved **500/500 OK, 3,165.5 RPC/s** (~47× steady-state exam demand), proving the generator is not the bottleneck.
+- **Statistical Rigor:** 5 independent seeds per experiment, reporting Mean ± 95% CI (Student's $t = 2.776$ for $n = 5$), p50/p95/p99, Jain's fairness index, and captured `ss`/`nstat`/`tcpdump` evidence.
+
+---
+
+## §6 Results and Transport-Layer Analysis (E1–E8, Items 1–8)
+
+| Exp | Transport Item(s) | Key Captured Findings |
+| :--- | :---: | :--- |
+| **E1** (Concurrency) | Concurrency models | V3 (`asyncio`) sustains high concurrency with flat thread count and low RSS; V1 thread-per-connection degrades under high thread/context-switch load; V2 (`server_pool.py`) starves client `max_workers + 1` under persistent sockets (`test_v2_bounded_pool_starves_beyond_max_workers`). |
+| **E2** (Burst, 5 seeds) | **Items 1 & 2** | Under `mobile` 2% loss (200 connects / 4 s × 5 seeds): `p50 = 61.40 ± 1.32 ms`, `p95 = 96.15 ± 3.90 ms`, **`p99 = 1067.35 ± 17.77 ms`** (`2.1%` hit the 1 s Linux SYN RTO). With `backlog=1024`, `nstat` recorded `TcpExtListenOverflows = 0`, `TcpExtListenDrops = 0`. |
+| **E3** (Deadline Spike, 5 seeds + Linux pcap) | **Item 5** | Group commit reduced median `SUBMIT` latency from **~4,000 ms** (`per_save`) to **~30 ms** (`group`, 10 ms window; Jain 0.76–0.80 vs 0.95–0.96). On Linux Docker lab (`e3_nagle_demo.py`), `TCP_NODELAY=on` averaged **`0.453 ms`** vs `off` **`44.091 ms`** (**~97× slower**); `tcpdump` (`nagle_linux_nodelay_off.pcap`) captured **`+40.586 ms`** and **`+42.864 ms`** Linux delayed-ACK stalls after each 4-byte header. |
+| **E4** (`TIME_WAIT`, 5 seeds) | **Items 3 & 8** | `persistent`: **`69,440 ± 29,717 req/s`** (`0.173 s`). `short_lived`: **`1,341 ± 1,705 req/s`** (**~52× slower**), hitting Linux's **`16,384`** `tcp_max_tw_buckets` cap (`14,802 ± 3,217` `TIME_WAIT`). Empirical check with `net.ipv4.tcp_fin_timeout=5`: `30/30` sockets remained in `TIME_WAIT` at `t=11 s`, proving `tcp_fin_timeout` does **not** shorten `TIME_WAIT`. |
+| **E5** (Failures & Recovery, 5 seeds) | Durability & `RESUME` | 5% disconnects + mid-exam server crash/restart: **0 lost answers, 0 duplicated answers** across all 5 seeds; `kill -9` test loses zero acknowledged answers. |
+| **E6** (Heterogeneous) | **Item 4** | Across `campus` (`59.5 ms`), `broadband` (`56.4 ms`), and `mobile` (`89.9 ms`), cross-group Jain fairness = **0.955**; application heartbeat detected silent peers in **`2.01–2.06 s`** vs kernel `SO_KEEPALIVE` **`90 s`** (`60 + 10×3`). |
+| **E7** (Security, 5 seeds) | Hardening & NAT | `preflight_isolation.sh` PASS. Slow-client attack: **`200/200` (100%) evicted** at **`10,058.2 ± 54.5 ms`** (`pre_login_timeout_s=10 s`). Isolated `hping3` SYN burst (1,000 probes): legitimate NAT clients (`exam_client_lab_1`) completed 20/20 connects in `18.99 ms` with `0` listen drops. 100 NAT-ed students (`10.10.40.2`) experienced **0 blocks**. |
+| **E8** (TCP Tuning) | **Items 6 & 7** | ~267 KB paper download: `fast_default_buf` (`131 KB`) **`58.21 ms`** (`36.7 Mbps`) vs `slow_small_buf` (`SO_RCVBUF=16 KB`, 15 ms pacing) **`1,056.18 ms`** (`2.0 Mbps`, **18.1× slower**; `ss -ti` showed `Recv-Q = 31,232` / `32,768` = 95% full, `rcv_ssthresh = 28,928`). Under `mobile` 2% loss: **`249.13 ms`** (`ss -ti`: `cubic`, `cwnd:10`, `rtt:85.65/33.41 ms`, `rto:288`, `delivery_rate 179kbps`). |
+
+---
+
+## §7 Analytical Model vs. Measurements (`docs/model.md`)
+
+| Model Item | Formula / Prediction | Measured | Agreement / Where Model Breaks |
+| :--- | :--- | :--- | :--- |
+| Queue sizing (A11) | $\lambda_{10}=200\text{ conn/s}$, $L_{\text{SYN}}=7$, `backlog=128` overflows if stall $>0.64\text{ s}$ | `0` drops at `backlog=1024` | Matches; bursty arrivals increase peak above steady average |
+| `TIME_WAIT` & ports (A11) | $N_{\text{TW}} = R \times 60\text{ s}$; $28{,}232$ ports → $R_{\max}=470.5\text{ conn/s}$ | `14,802` `TIME_WAIT`, capped at `16,384` | Breaks at kernel `tcp_max_tw_buckets=16384` before port exhaustion |
+| SYN-loss setup delay (A11) | Mobile $p=2\%$ → p99 $\ge 1.06\text{ s}$ (1st SYN RTO) | **`1067.35 ± 17.77 ms`** (`2.1%` hit 1 s RTO) | Matches within 1% |
+| Dead-peer detection (C11) | Keep-alive $60 + 10\times 3 = 90\text{ s}$ vs Heartbeat $2\text{ s}$ | Heartbeat **`2.01–2.06 s`** | Matches; kernel keep-alive is 45× slower for dead-peer cleanup |
+| M/M/1 & Little's Law (C11) | Steady 66.7 SAVE/s vs Spike 400 SUBMIT/s | Group commit: ~30 ms vs per-save: ~4,000 ms | M/M/1 breaks under batching (`group` commit amortizes `fsync`) |
+
+---
+
+## §8 Security Hardening and NAT Side Effects
+
+- **SYN Flood (RFC 4987):** `tcp_syncookies=1` + `tcp_max_syn_backlog=4096` preserves legitimate login availability under flood; trade-off is loss of TCP window scaling/SACK on cookie-completed connections.
+- **Slow-Client Hold-Open:** Enforcing `pre_login_timeout_s=10 s` in V3 evicted 200/200 unauthenticated sockets cleanly (`10,058 ms`), preventing FD exhaustion.
+- **NAT Collateral Damage:** Strict per-IP limits block 100-student campus labs behind `10.10.40.2`. Layered `limits.py` (loose pre-login per-IP cap = 300, strict per-session token bucket + per-student login throttle, and never shedding `SUBMIT`/`RESUME`) eliminates NAT collateral damage while blocking single-client floods.
+
+---
+
+## §9 Trade-Offs and Recommendation
+
+| Design Choice | Latency (p95) | Durability | Security / NAT Fairness | Cost / Complexity |
+| :--- | :---: | :---: | :---: | :---: |
+| **V3 Async + Group Commit + `TCP_NODELAY` + Layered Limits (Recommended)** | **~30 ms** spike | **Zero loss** (`WAL`+`FULL`) | **Zero NAT blocks**, 100% slow-client eviction | Low (1 process, 2 CPU / 2 GB) |
+| V1 Threaded + `per_save` | ~4,000 ms spike | Zero loss | Vulnerable to hold-open thread exhaustion | High memory/context switches |
+| Short-lived HTTP-style connections | High (`TIME_WAIT` churn) | Zero loss | Severe NAT port exhaustion | High handshake overhead |
+
+**Recommendation:** Deploy **V3 (`server_async.py`)** with **SQLite-WAL group commit** (`10 ms` / `100` batch), **`TCP_NODELAY=1`**, **`backlog=1024..4096`**, **persistent connections with application heartbeats + `SO_KEEPALIVE`**, and **layered NAT-aware `limits.py`**.
+
+---
+
+## §10 Ethics, Limitations (S4), and Lessons Learned
+
+- **Ethics:** All E7 security tests ran exclusively inside isolated Docker networks with `preflight_isolation.sh` verifying zero internet reachability. Ethics undertaking recorded in `docs/ETHICS.md`.
+- **Limitations:** (1) `tc netem` models independent loss rather than correlated cellular/Wi-Fi burst loss; (2) WSL2/virtual disk `fsync` latency differs from bare-metal NVMe/HDD (`data/fsync_bench.json`); (3) synthetic loadgen workloads approximate human think-time; (4) single-host container sharing (mitigated by explicit CPU/RAM limits and C4 validation).
+- **Lessons:** Day-1 kernel checks (`sch_netem`, writable sysctls) and live Docker testing caught Docker 29 `br_netfilter` cross-subnet drops early; transport-layer tuning must be co-designed with persistence and admission control.
+
+---
+
+## §11 References and AI / Third-Party Declaration
+
+- **RFC 9293** (Transmission Control Protocol, 2022) · **RFC 4987** (TCP SYN Flooding Attacks and Common Mitigations, 2007) · **RFC 6298** (Computing TCP's Retransmission Timer, 2011) · **RFC 896** (Congestion Control in IP/TCP / Nagle, 1984) · **RFC 1122** (Requirements for Internet Hosts, 1989) · **RFC 9438** (CUBIC for Fast Long-Distance Networks, 2023).
+- **AI & Third-Party Declarations:** Complete per-member declarations are maintained in [AI_USAGE.md](../AI_USAGE.md) and [THIRD_PARTY.md](../THIRD_PARTY.md).
