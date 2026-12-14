@@ -25,6 +25,7 @@ import argparse
 import csv
 import json
 import math
+import re
 import statistics
 from pathlib import Path
 from typing import Any
@@ -218,6 +219,34 @@ def plot_timeseries(exp_dir: Path, column: str, out_dir: Path) -> None:
     plt.close(fig)
 
 
+def plot_scaling(agg: dict[str, Any], metric: str, out_dir: Path) -> None:
+    """Metric vs number of clients, one line per server, for configs named <server>_n<N>."""
+    plt = _plt()
+    if plt is None:
+        return
+    series: dict[str, list[tuple[int, float, float]]] = {}
+    for cfg, metrics in agg.items():
+        m = re.fullmatch(r"(.+)_n(\d+)", cfg)
+        if m and metric in metrics:
+            s = metrics[metric]
+            half = (s["ci95_high"] - s["ci95_low"]) / 2
+            series.setdefault(m.group(1), []).append((int(m.group(2)), s["mean"], half))
+    if not series:
+        return
+    fig, ax = plt.subplots()
+    for name, pts in sorted(series.items()):
+        pts.sort()
+        ax.errorbar([p[0] for p in pts], [p[1] for p in pts], yerr=[p[2] for p in pts],
+                    marker="o", capsize=3, label=name)
+    ax.set_xlabel("concurrent clients")
+    ax.set_ylabel(metric)
+    ax.set_title(f"{metric} vs load (mean, 95% CI)")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out_dir / f"scaling_{metric.replace('.', '_')}.png", dpi=150)
+    plt.close(fig)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Aggregate seeds into tables and plots (Task C6)")
     ap.add_argument("exp_dir", help="e.g. results/E1_concurrency")
@@ -232,6 +261,7 @@ def main(argv: list[str] | None = None) -> None:
     write_tables(agg, out_dir, a.metrics)
     for m in a.metrics:
         plot_bars(agg, m, out_dir)
+        plot_scaling(agg, m, out_dir)
     for col in ("login_ms", "submit_ms", "connect_ms"):
         plot_cdf(exp_dir, col, out_dir)
     plot_timeseries(exp_dir, "clients_ok", out_dir)
