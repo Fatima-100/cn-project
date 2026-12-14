@@ -1,0 +1,21 @@
+# E1 - concurrency comparison (Member C). Smoke-size defaults; override with --n-clients.
+experiment: E1_concurrency
+server_model: v3_async     # v1_threaded | v2_pool | v3_async
+n_clients: 100
+arrival_s: 5
+arrival_dist: uniform
+seed: 1
+nodelay: true
+profile_mix:
+  campus: 0.50
+  broadband: 0.30
+  mobile: 0.20
+client:
+  exam_s: 6
+  think_mean_s: 3
+  autosave_s: 1.5
+  autosave_jitter: 0.2
+  heartbeat_s: 2
+  disconnect_prob: 0.05
+  slow_reader_frac: 0.05
+  request_timeout_s: 10
