@@ -66,7 +66,7 @@ An online university exam with $N = 2{,}000$ concurrent students exhibits sharp,
 
 | Exp | Transport Item(s) | Key Captured Findings |
 | :--- | :---: | :--- |
-| **E1** (Concurrency) | Concurrency models | V3 (`asyncio`) sustains high concurrency with flat thread count and low RSS; V1 thread-per-connection degrades under high thread/context-switch load; V2 (`server_pool.py`) starves client `max_workers + 1` under persistent sockets (`test_v2_bounded_pool_starves_beyond_max_workers`). |
+| **E1** (Concurrency, 40 runs) | Concurrency models | Both V1 and V3 completed up to 2,000 clients with **0 failures** across 40 runs. V3 kept `SUBMIT` p95 flatter (**40 → 46 ms** vs V1 **44 → 92 ms**) with flat thread count, but used more RSS (**180 MB** vs V1 **94 MB**) and saw `LOGIN` p95 jump from **6 ms** to **~820 ms** at 1,000 clients. V2 (`server_pool.py`) starves client `max_workers + 1` under persistent sockets (`test_v2_bounded_pool_starves_beyond_max_workers`). |
 | **E2** (Burst, 5 seeds) | **Items 1 & 2** | Under `mobile` 2% loss (200 connects / 4 s × 5 seeds): `p50 = 61.40 ± 1.32 ms`, `p95 = 96.15 ± 3.90 ms`, **`p99 = 1067.35 ± 17.77 ms`** (`2.1%` hit the 1 s Linux SYN RTO). With `backlog=1024`, `nstat` recorded `TcpExtListenOverflows = 0`, `TcpExtListenDrops = 0`. |
 | **E3** (Deadline Spike, 5 seeds + Linux pcap) | **Item 5** | Group commit reduced median `SUBMIT` latency from **~4,000 ms** (`per_save`) to **~30 ms** (`group`, 10 ms window; Jain 0.76–0.80 vs 0.95–0.96). On Linux Docker lab (`e3_nagle_demo.py`), `TCP_NODELAY=on` averaged **`0.453 ms`** vs `off` **`44.091 ms`** (**~97× slower**); `tcpdump` (`nagle_linux_nodelay_off.pcap`) captured **`+40.586 ms`** and **`+42.864 ms`** Linux delayed-ACK stalls after each 4-byte header. |
 | **E4** (`TIME_WAIT`, 5 seeds) | **Items 3 & 8** | `persistent`: **`69,440 ± 29,717 req/s`** (`0.173 s`). `short_lived`: **`1,341 ± 1,705 req/s`** (**~52× slower**), hitting Linux's **`16,384`** `tcp_max_tw_buckets` cap (`14,802 ± 3,217` `TIME_WAIT`). Empirical check with `net.ipv4.tcp_fin_timeout=5`: `30/30` sockets remained in `TIME_WAIT` at `t=11 s`, proving `tcp_fin_timeout` does **not** shorten `TIME_WAIT`. |
@@ -84,7 +84,7 @@ An online university exam with $N = 2{,}000$ concurrent students exhibits sharp,
 | Queue sizing (A11) | $\lambda_{10}=200\text{ conn/s}$, $L_{\text{SYN}}=7$, `backlog=128` overflows if stall $>0.64\text{ s}$ | `0` drops at `backlog=1024` | Matches; bursty arrivals increase peak above steady average |
 | `TIME_WAIT` & ports (A11) | $N_{\text{TW}} = R \times 60\text{ s}$; $28{,}232$ ports → $R_{\max}=470.5\text{ conn/s}$ | `14,802` `TIME_WAIT`, capped at `16,384` | Breaks at kernel `tcp_max_tw_buckets=16384` before port exhaustion |
 | SYN-loss setup delay (A11) | Mobile $p=2\%$ → p99 $\ge 1.06\text{ s}$ (1st SYN RTO) | **`1067.35 ± 17.77 ms`** (`2.1%` hit 1 s RTO) | Matches within 1% |
-| Dead-peer detection (C11) | Keep-alive $60 + 10\times 3 = 90\text{ s}$ vs Heartbeat $2\text{ s}$ | Heartbeat **`2.01–2.06 s`** | Matches; kernel keep-alive is 45× slower for dead-peer cleanup |
+| Dead-peer detection (C11) | Heartbeat $2\text{ s}$ vs Keep-alive formula $60 + 10\times 3 = 90\text{ s}$ | Heartbeat **`2.01–2.06 s`** *(90 s keep-alive not directly timed in E6)* | Heartbeat matches $2\text{ s}$ timer; $90\text{ s}$ keep-alive is analytical ($60 + 10 \times 3$) |
 | M/M/1 & Little's Law (C11) | Steady 66.7 SAVE/s vs Spike 400 SUBMIT/s | Group commit: ~30 ms vs per-save: ~4,000 ms | M/M/1 breaks under batching (`group` commit amortizes `fsync`) |
 
 ---
