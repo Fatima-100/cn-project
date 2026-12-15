@@ -173,7 +173,7 @@ Let a peer die at a uniformly random moment inside a heartbeat cycle of length $
 
 Predictions: kernel keep-alive alone gives a **90 s** worst case regardless of the application heartbeat; an idle half-open connection (no data in flight) is not covered by `TCP_USER_TIMEOUT`. Tightening the application timeout to $3H$ with $H = 10$ s cuts the worst case to **30 s** at the cost of $(1/10 - 1/30) = 0.067$ extra heartbeat/s per client compared with the protocol's suggested 30 s heartbeat (about 133 req/s more at $N = 2000$, i.e. about 17% of the 800 req/s E1 request rate). A NAT idle-mapping timeout shorter than 60 s would kill the connection before the first keep-alive probe; heartbeats every $H \le 30$ s keep the mapping alive.
 
-**Measured (E6, Task C8):** to be filled in after the E6 run; the E6 script must report detection time for both mechanisms so that the last column can be compared with the table above.
+**Measured (E6, run by Member A):** with the server's idle read timeout set to 2 s, the application heartbeat mechanism detected a silent peer in **2.01-2.06 s**, as the formula $T - U$ predicts for a short timeout. The kernel keep-alive value of 90 s in this section is **analytical only**; E6 did not measure it, because a half-open connection with `SO_KEEPALIVE` needs 90 s per trial and no such run was made. So the experiment confirms the mechanism (detection time is governed by the timeout), not the 82.5 s and 25 s predictions for the default timeouts.
 
 ---
 
@@ -186,4 +186,4 @@ Predictions: kernel keep-alive alone gives a **90 s** worst case regardless of t
 | Per-save collapses at spike | unstable above 472/s | median 4.0–4.6 s (E3) | Yes (qualitatively); the magnitude needs $\mu_{\text{eff}}$ fitted |
 | Per-save latency (numbers) | 13.9 ms | 4,000+ ms | **No** — see §3.2 |
 | V3 login latency stays low | few ms | login p95 819–922 ms from $N$=1000 (V1: 16–43 ms) | **No**; blocking session commit on the event loop is the leading suspect (§3.3) |
-| Dead-peer detection | 82.5 s / 25 s | E6 pending | — |
+| Dead-peer detection | $T - U$ for read timeout $T$ | 2.01-2.06 s for $T = 2$ s (E6); 90 s keep-alive not measured | Mechanism yes, default numbers untested |

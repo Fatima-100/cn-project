@@ -47,7 +47,7 @@ A single-process `asyncio` server (V3) with a SQLite-WAL writer thread doing **g
 
 ### 5.1 Testbeds
 - **Linux Docker lab (Member A).** Four networks and a NAT router, with `tc netem`/`tbf` path profiles (campus, broadband, mobile), `tcpdump` sidecar and capture scripts (`ss`, `nstat`, `pidstat`, `/proc/net/sockstat`). Used for the transport-layer items (E2 backlog and SYN retransmission, E4 `TIME_WAIT`, E7 security, the Nagle/delayed-ACK trace). The security tools run only inside this isolated lab.
-- **Local loopback (Member C, E1).** The concurrency comparison runs server and load generator on one Windows laptop (Python 3.13, `[FILL: CPU model, cores, RAM, Windows version from results/E1_concurrency/*/1/env.txt]`). Loopback has no propagation delay or loss, so E1 isolates the **concurrency model** (threads vs event loop) and does not say anything about path effects.
+- **Local loopback (Member C, E1).** The concurrency comparison runs server and load generator on one Windows laptop (Windows 10 build 19045, AMD64, 4 logical CPUs, Python 3.13.5). Loopback has no propagation delay or loss, so E1 isolates the **concurrency model** (threads vs event loop) and does not say anything about path effects.
 
 ### 5.2 Load generator (Tasks C1-C3)
 The generator (`loadgen/`) is an asyncio client that implements the whole protocol: LOGIN, GET_PAPER (about 200 KB in 16 KB chunks), periodic SAVE, HEARTBEAT, SUBMIT, and on a dropped connection a reconnect with exponential backoff and jitter followed by RESUME and re-sending of any SAVE the server does not hold (same `seq`, so idempotent). A launcher spreads clients over several worker processes (each with its own event loop) and over several source IPs, because V3 deliberately limits connections per source IP. Behaviour parameters (arrival process, auto-save and heartbeat periods, 5% random disconnects, slow readers) are documented in `docs/loadmodel.md`; everything is driven by one seed. Group labels (50% campus, 30% broadband, 20% mobile) exist in the generator, but delay and loss are only applied in the Docker lab.
@@ -62,7 +62,7 @@ The generator (`loadgen/`) is an asyncio client that implements the whole protoc
 - **Seeds are not independent of the machine.** The five seeds vary the arrival times and which clients drop; they do not remove laptop noise, so wide intervals (for example V1 SUBMIT p95 at $N = 50$) are reported as they are.
 
 ### 5.5 Validity threats
-- **Generator and server share a CPU** (and, in E1, one host). The generator's own overhead is not subtracted. A null-server validation run (Task C4) `[FILL: done / not done]`.
+- **Generator and server share a CPU** (and, in E1, one host). The generator's own overhead is not subtracted. Task C4 (`docs/loadgen_validation.md`, run in the Linux lab) checked this with a null ACK server: 500 of 500 clients completed and the generator sustained 3,165 RPC/s, about 47 times the steady-state exam demand, so it is not the bottleneck for E1-E8. We did not subtract the generator's own overhead from the E1 laptop numbers.
 - **Single-IP throttling.** With one source IP (`127.0.0.1`), V3's per-IP cap (300) and login burst limit throttle the generator: login p95 jumped to about 20 s with more than 1,000 retries at only 500 clients. This is the NAT side effect the limits are designed to have, but it would hide the concurrency comparison, so E1 uses 16 loopback source IPs.
 - **Synthetic behaviour.** Answers are one character, think time follows a fixed auto-save timer, and every client takes the same path. See the limitations list in `report_member_a.md` (S4).
 - **Virtual disk.** fsync cost on a laptop or VM disk is not that of a production server; B's micro-benchmark (2.1 ms mean) is used as the service time in the model.
@@ -88,7 +88,7 @@ Mean ± 95% CI over 5 seeds. All 40 runs finished with **0 failed clients**.
 Findings:
 1. **Both models serve 2,000 concurrent clients with no failures** on this machine. The expected collapse of thread-per-connection at 2,000 threads did not happen here.
 2. **V3 keeps SUBMIT latency flat** (p95 39.5 → 45.7 ms from 100 to 2,000 clients) while V1 rises from 43.7 to 91.7 ms, consistent with 2,000 runnable threads sharing the interpreter lock. V3 uses 6 threads at every size, V1 uses $N$ plus a handful (1,999 at $N = 2000$).
-3. **V3 login latency collapses at 1,000 clients and above** (p95 6.1 ms at 500 → 819 ms at 1,000 → 922 ms at 2,000; V1 stays at 16-43 ms). `busy` and `retries` were 0, so this is not admission control. The leading suspect is that `server_async.py` creates each session with a synchronous SQLite commit (`synchronous=FULL`, one fsync) directly on the event loop, blocking all other connections during the login burst; this is analysed in `docs/model.md` §3.3 and **has not yet been confirmed** by moving session creation off the event loop `[FILL: result of re-run if done]`.
+3. **V3 login latency collapses at 1,000 clients and above** (p95 6.1 ms at 500 → 819 ms at 1,000 → 922 ms at 2,000; V1 stays at 16-43 ms). `busy` and `retries` were 0, so this is not admission control. The leading suspect is that `server_async.py` creates each session with a synchronous SQLite commit (`synchronous=FULL`, one fsync) directly on the event loop, blocking all other connections during the login burst; this is analysed in `docs/model.md` §3.3 and **has not yet been confirmed** by moving session creation off the event loop The re-run was not done before submission, so the report states this as a hypothesis..
 4. **Memory.** V1 grew about 36 KB per connection, V3 about 77 KB per connection, so at 2,000 clients V3 used more resident memory (180 MB vs 94 MB). Thread stacks are mostly virtual memory and only touched pages count towards RSS, so V1's real cost is hidden in the virtual size and in scheduling overhead.
 5. **Single-IP effect (not part of the 40 runs).** With all clients from one IP, V3's per-IP limits throttled the generator already at 500 clients (see §5.5); this is a design decision to defend in §9, not a defect.
 
@@ -104,8 +104,8 @@ Each owner's detailed results are in their section; the numbers used in §9 are:
 | E5 failure and recovery | 200 clients, 10 dropped per run: **lost 0, duplicated 0**, recovery p50 3.8-4.2 s | `results_member_b.md` |
 | E7 slow-client eviction | **200 / 200** evicted at 10,058 ± 54 ms (`pre_login_timeout = 10 s`) | `results_member_a.md` |
 | Nagle / delayed ACK (Linux trace) | `TCP_NODELAY` on **0.45 ms** vs off **44.1 ms** mean small-request latency | `results_member_a.md` |
-| E6 keep-alive vs heartbeat | `[FILL: pending, Task C8]` | |
-| E8 socket buffers, congestion control | `[FILL: pending, Task C9]` | |
+| E6 heterogeneous clients and dead-peer detection | cross-group Jain fairness **0.955**; application heartbeat with a 2 s timeout detected a silent peer in **2.01-2.06 s**. The 90 s kernel keep-alive figure (60 + 10 x 3) is **analytical, not measured** | Member A (`e6_heterogeneous.py`) |
+| E8 socket buffers, congestion control | 267 KB paper: **58.21 ms** with default buffers vs **1,056.18 ms** with `SO_RCVBUF = 16 KB` (18.1x slower, receive queue 95% full); under mobile 2% loss 249.13 ms with CUBIC | Member A (`e8_tcp_tuning.py`) |
 
 ---
 
@@ -128,7 +128,7 @@ Full derivations are in `docs/model.md`. Member A models queue sizing, `TIME_WAI
 | Per-save latency, number | 13.9 ms (M/M/1 at $\rho = 0.85$) | **4,000+ ms** | **Breaks**: the micro-benchmark service rate is 2.4-3x too high for the real server (back-solved $\mu_{\text{eff}} \approx 150$-200/s, so $\rho \approx 2$ and no steady state exists) |
 | Group-commit median latency | 8-13 ms | 29.5 ms | Under-predicted 2.5-4x (fixed overheads, Windows timer granularity is a hypothesis) |
 | V3 login latency | a few ms | 819-922 ms from $N = 1000$ | **Breaks**; blocking session commit is the leading suspect |
-| Dead-peer detection | 82.5 s (keep-alive, $H = 15$ s) / 25 s ($3H$, $H = 10$ s) | `[FILL: pending, E6]` | |
+| Dead-peer detection | read timeout $T$: detection $\approx T - U$; 82.5 s (keep-alive, $H = 15$ s) / 25 s ($3H$, $H = 10$ s) | 2.01-2.06 s with $T = 2$ s (E6) | Mechanism confirmed (detection time follows the timeout); the 90 s keep-alive value was not measured |
 
 ---
 
@@ -175,6 +175,6 @@ Full derivations are in `docs/model.md`. Member A models queue sizing, `TIME_WAI
 11. SQLite documentation, *Write-Ahead Logging*, sqlite.org.
 
 ### 11.2 AI and third-party tool declaration
-- **AI use.** The team used Claude (Anthropic) as an assistant. Every use is listed in `AI_USAGE.md` with tool, purpose, files and date. For Member C's work this covers the load-generator client and launcher, the metrics collector, the results pipeline, the E1 runner, the tests, the analytical-model write-up and the drafting of these report sections, all reviewed, run and checked by Member C `[FILL: confirm]`. The servers, store, session and limits modules were written by Members A and B as the task book requires.
+- **AI use.** The team used Claude (Anthropic) as an assistant. Every use is listed in `AI_USAGE.md` with tool, purpose, files and date. For Member C's work this covers the load-generator client and launcher, the metrics collector, the results pipeline, the E1 runner, the tests, the analytical-model write-up and the drafting of these report sections, all reviewed, run and checked by Member C. The servers, store, session and limits modules were written by Members A and B as the task book requires.
 - **Third-party libraries** are listed in `THIRD_PARTY.md`. Member C added `psutil` (BSD-3-Clause, server CPU and memory sampling in E1) and `matplotlib` (Matplotlib licence, plots), and uses `PyYAML` for configs.
 - **No AI-generated data.** All measurements in this report were produced by running the code in this repository; none were written by the assistant.
