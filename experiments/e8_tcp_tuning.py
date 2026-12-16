@@ -63,30 +63,41 @@ async def download_paper(
     tok = ""
     while not tok:
         data = await asyncio.wait_for(reader.read(4096), timeout=10.0)
+        if not data:
+            raise EOFError("EOF during LOGIN")
         for m in dec.feed(data):
             if m.get("type") == "LOGIN_OK":
                 tok = m["session"]
+            elif m.get("type") in ("ERR", "BUSY"):
+                raise RuntimeError(f"LOGIN rejected: {m}")
 
     t0 = time.perf_counter()
     await send_frame("GET_PAPER", {"session": tok})
-    chunks = 0
-    total_chunks = 1
+    seen_indices: set[int] = set()
+    total_chunks: int | None = None
     total_bytes = 0
     ss_sample = ""
 
-    while chunks < total_chunks:
+    while total_chunks is None or len(seen_indices) < total_chunks:
         chunk_data = await asyncio.wait_for(reader.read(4096), timeout=15.0)
         if not chunk_data:
-            break
+            raise EOFError("Truncated paper download before all chunks received")
         total_bytes += len(chunk_data)
         if slow_delay_ms > 0:
             await asyncio.sleep(slow_delay_ms / 1000.0)
-        if chunks == 1 and not ss_sample:
+        if len(seen_indices) == 1 and not ss_sample:
             ss_sample = capture_ss_ti(port)
         for m in dec.feed(chunk_data):
             if m.get("type") == "PAPER_CHUNK":
-                chunks += 1
-                total_chunks = int(m["n"])
+                idx, n_val = int(m["i"]), int(m["n"])
+                if n_val <= 0 or idx < 0 or idx >= n_val or idx in seen_indices:
+                    raise ValueError(f"Invalid or duplicate chunk index {idx}/{n_val}")
+                seen_indices.add(idx)
+                total_chunks = n_val
+            elif m.get("type") in ("ERR", "BUSY"):
+                raise RuntimeError(f"Paper download error: {m}")
+
+    chunks = len(seen_indices)
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     if not ss_sample:

@@ -3,7 +3,7 @@
 **Course:** Computer Networks — Assignment 3  
 **Team:** This project was developed by our team—Fatima Sajid (Member A, Tech Lead & Infrastructure), Umm-e-Aimen (Member B, Protocol, Persistence & Correctness), and Manahil Amin (Member C, Load Generation, Metrics & Analysis)—with AI assistance documented in our AI usage declaration (`AI_USAGE.md`).  
 **Repository:** https://github.com/Fatima-100/cn-project  
-**Release Tag:** `v1.3`
+**Release Tag:** `v1.4`
 
 ---
 
@@ -15,14 +15,14 @@ An online university exam with $N = 2{,}000$ concurrent students exhibits sharp,
 3. **Deadline spike:** up to 2,000 `SUBMIT` requests in the final 5 s (400 durable writes/s), where Nagle/delayed-ACK interactions and per-save `fsync` serialization can cause multi-second tail stalls.
 4. **Failures and abuse:** transient mobile disconnects (5%), mid-exam server crashes, SYN floods, slow-client hold-open attacks, and NAT collateral damage under naive per-IP rate limits.
 
-| Stakeholder | Primary Requirement | Conflicting Tension |
+| Stakeholder | Numeric / Observable Need | Conflicting Tension & Chosen Compromise |
 | :--- | :--- | :--- |
-| Students (Campus NAT) | Fast login & saves without being blocked by shared NAT IP | Conflicts with strict per-IP rate limits |
-| Students (Mobile) | Reliable `RESUME` and zero lost answers despite 2% loss | Conflicts with aggressive idle timeouts |
-| Exam Administrators | Zero lost/duplicated answers (`fsync` durability), authoritative timer | Conflicts with low-latency deadline spike |
-| Infrastructure / Ops | Bounded CPU/RAM/FDs on modest hardware (`2 CPU, 2 GB RAM`) | Conflicts with thread-per-connection (V1) |
-| Security Team | Availability under SYN floods and slow-client attacks | Conflicts with NAT fairness |
-| Grader / Auditors | Reproducible 5-seed data, pcaps, counters, honest limitations | Requires automated, isolated lab runs |
+| Students (Campus NAT & Mobile) | Login p95 < 1 s, SAVE p99 < 500 ms, 0 lost answers across disconnects | Conflicts with strict per-IP caps and aggressive timeouts → loose pre-login per-IP cap (300) released after login + `RESUME` + never shed `SUBMIT`/`RESUME` |
+| Invigilators / Exam Cell | Zero lost/duplicated answers, authoritative tamper-proof timer, one-way `SUBMIT` | Conflicts with low-latency deadline spike → SQLite-WAL `synchronous=FULL` group commit (`p50 ~30 ms`, 0 lost) + persisted deadline |
+| IT Security | Survive SYN floods, credential guessing, and slow-client hold-open attacks | Conflicts with NAT fairness → `tcp_syncookies=1`, auth check *before* per-student login throttle, 10 s pre-login eviction |
+| Network Administrators | Fair campus uplink sharing; no NAT table exhaustion or `TIME_WAIT` storms | Conflicts with short-lived connections → persistent TCP connections with 5–15 s heartbeats |
+| University Management | Support 2,000 students on modest hardware (`2 CPU, 2 GB RAM`) | Conflicts with thread-per-connection (V1) → single-process V3 `asyncio` event loop |
+| Helpdesk / Operations | Clear error codes (`BUSY`, `BAD_CREDENTIALS`, `ALREADY_SUBMITTED`), reproducible evidence | Requires structured metrics (`metrics.py`), `evidence/manifest.json`, and 1-command `run_all.sh` |
 
 ---
 
@@ -71,6 +71,43 @@ stateDiagram-v2
   NEW --> SUBMITTED : SUBMIT
   SUBMITTED --> [*] : SAVE rejected (ALREADY_SUBMITTED)
 ```
+
+```mermaid
+sequenceDiagram
+  participant C as Student Client
+  participant S as V3 Server (server_async.py)
+  participant D as SQLite-WAL Store (store.py)
+  C->>S: LOGIN {student_id, credential}
+  S-->>C: LOGIN_OK {session, remaining, last_seq}
+  C->>S: SAVE {session, seq:5, qid:"Q3", answer:"B"}
+  S->>D: save() -> Future (group commit)
+  D-->>S: COMMIT complete
+  S--xC: ACK {seq:5} (lost on mobile link)
+  Note over C,S: Disconnect / Reconnect with backoff + jitter
+  C->>S: RESUME {session, last_seq:4}
+  S-->>C: RESUME_OK {held:[("Q3",5),...], remaining}
+  C->>S: SAVE {session, seq:5, qid:"Q3", answer:"B"} (idempotent retry)
+  S-->>C: ACK {seq:5, remaining}
+  C->>S: SUBMIT {session, seq:6}
+  S->>D: mark_submitted() -> Future
+  D-->>S: COMMIT complete
+  S-->>C: ACK {seq:6, remaining, final:true}
+```
+
+### Functional Requirement Traceability (F1–F10)
+
+| Req | Implementation | Verification |
+| :--- | :--- | :--- |
+| F1 Protocol & state machine | `protocol.py`, `docs/protocol.md` | `tests/test_protocol.py`, `tests/test_correctness.py` |
+| F2 Framing & partial TCP I/O | `FrameDecoder` (64 KB max, 16 KB chunks) | Byte-boundary & oversize fuzz tests (`tests/test_protocol.py`) |
+| F3 Sessions, `RESUME`, monotonic timer | `session.py` (`exam.db.sessions`) | `tests/test_sessions.py`, E5 V3 & V1 (5 seeds) |
+| F4 Idempotency | `store.py` (`UNIQUE(session, qid)`, highest `seq` wins) | `tests/test_store.py`, E5 (0 duplicates) |
+| F5 Durability & group commit | `store.py` (`WAL`, `FULL`, `SAVEPOINT`, atomic submit guard) | `kill -9` test, E3, E5 (0 lost) |
+| F6 Concurrency models | `server_threaded.py` (V1), `server_pool.py` (V2), `server_async.py` (V3) | E1 (40 runs), `test_v2_bounded_pool_starves_beyond_max_workers` |
+| F7 Timeouts & dead-peer | `server_async.py` (`SO_KEEPALIVE`, `TCP_USER_TIMEOUT`, `read_timeout`) | E6 (`5.54 s` idle vs `92.59 s` keep-alive) |
+| F8 Overload & NAT-aware limits | `limits.py` (loose pre-login IP cap, post-login release, priority shedding) | `tests/test_limits.py`, `tests/test_fixes_1_to_6.py`, E7 |
+| F9 Observability | `metrics.py`, `labnet/capture.sh`, `evidence/manifest.json` | `tests/test_metrics.py`, `experiments/validate_evidence.py` |
+| F10 Load generator | `loadgen/client.py`, `loadgen/launcher.py`, `experiments/c4_null_validation.py` | `tests/test_loadgen.py`, `tests/test_audit_items_1_to_3.py`, C4 |
 
 - **Framing (`protocol.py`):** 4-byte big-endian unsigned length prefix + UTF-8 JSON body; strict 64 KB maximum frame check before buffering; 16 KB chunked question paper (`PAPER_CHUNK {i, n, data}`).
 - **Protocol State Machine (`docs/protocol.md`, `session.py`):** `NEW → ACTIVE → SUBMITTED`. Messages: `LOGIN/LOGIN_OK`, `GET_PAPER/PAPER_CHUNK`, `SAVE/ACK`, `HEARTBEAT/ACK`, `SUBMIT/ACK(final:true)`, `RESUME/RESUME_OK`, `BUSY {retry_after_ms}`, `ERR {code, text}`.
@@ -133,11 +170,11 @@ stateDiagram-v2
 
 ## §9 Trade-Offs and Recommendation
 
-| Design Choice | Latency (p95) | Durability | Security / NAT Fairness | Cost / Complexity |
+| Design Choice | Deadline-Spike Latency (`SUBMIT`) | Durability | Security / NAT Fairness | Cost / Complexity |
 | :--- | :---: | :---: | :---: | :---: |
-| **V3 Async + Group Commit + `TCP_NODELAY` + Layered Limits (Recommended)** | **~30 ms** spike | **Zero loss** (`WAL`+`FULL`) | **Zero NAT blocks**, 100% slow-client eviction | Low (1 process, 2 CPU / 2 GB) |
-| V1 Threaded + `per_save` | ~4,000 ms spike | Zero loss | Vulnerable to hold-open thread exhaustion | High memory/context switches |
-| Short-lived HTTP-style connections | High (`TIME_WAIT` churn) | Zero loss | Severe NAT port exhaustion | High handshake overhead |
+| **V3 Async + Group Commit + `TCP_NODELAY` + Layered Limits (Recommended)** | **p50 ~30 ms** (`p95 ~109 ms`, `0` failed) | **Zero loss** (`WAL`+`FULL`) | **Zero NAT blocks** in tested 100–300+ labs, 100% slow-client eviction | Low (1 process, 2 CPU / 2 GB) |
+| V1 Threaded + `per_save` | p50 ~3,995–4,566 ms (`p95 ~9–10 s`, 160 failed) | Zero loss | Vulnerable to hold-open thread exhaustion | High memory/context switches |
+| Short-lived per-request TCP | `p95` 5.4× worse (`322 ms` vs `59 ms`) | Zero loss | 54× more `TIME_WAIT`; NAT port exhaustion | High handshake overhead |
 
 **Recommendation:** Deploy **V3 (`server_async.py`)** with **SQLite-WAL group commit** (`10 ms` / `100` batch), **`TCP_NODELAY=1`**, **`backlog=1024..4096`**, **persistent connections with application heartbeats + `SO_KEEPALIVE`**, and **layered NAT-aware `limits.py`**.
 

@@ -136,27 +136,52 @@ async def run_burst(
 
 
 def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
-    ok_lat = sorted(r["connect_ms"] for r in records if r["outcome"] == "ok")
+    ok_recs = [r for r in records if r["outcome"] == "ok"]
+    ok_conn = sorted(float(r["connect_ms"]) for r in ok_recs)
+    ok_login = sorted(float(r.get("login_ms", 0.0)) for r in ok_recs)
+    ok_total = sorted(float(r["connect_ms"]) + float(r.get("login_ms", 0.0)) for r in ok_recs)
     buckets: dict[str, int] = {}
+    outcomes: dict[str, int] = {}
     for r in records:
         b = str(r["bucket"])
         buckets[b] = buckets.get(b, 0) + 1
+        o = str(r["outcome"])
+        outcomes[o] = outcomes.get(o, 0) + 1
 
-    def pct(values: list[float], p: float) -> float:
+    def stats(values: list[float]) -> dict[str, float]:
         if not values:
-            return 0.0
-        idx = min(len(values) - 1, int(round((p / 100.0) * (len(values) - 1))))
-        return round(values[idx], 3)
+            return {"mean": 0.0, "p50": 0.0, "p95": 0.0, "p99": 0.0, "max": 0.0}
 
+        def pct(p: float) -> float:
+            idx = min(len(values) - 1, int(round((p / 100.0) * (len(values) - 1))))
+            return round(values[idx], 3)
+
+        return {
+            "mean": round(statistics.fmean(values), 3),
+            "p50": pct(50),
+            "p95": pct(95),
+            "p99": pct(99),
+            "max": round(values[-1], 3),
+        }
+
+    conn_s = stats(ok_conn)
+    login_s = stats(ok_login)
+    total_s = stats(ok_total)
     return {
         "total": len(records),
-        "ok": len(ok_lat),
-        "failed": len(records) - len(ok_lat),
-        "mean_ms": round(statistics.fmean(ok_lat), 3) if ok_lat else 0.0,
-        "p50_ms": pct(ok_lat, 50),
-        "p95_ms": pct(ok_lat, 95),
-        "p99_ms": pct(ok_lat, 99),
-        "max_ms": round(ok_lat[-1], 3) if ok_lat else 0.0,
+        "attempted": len(records),
+        "ok": len(ok_recs),
+        "login_ok": len(ok_recs),
+        "failed": len(records) - len(ok_recs),
+        "mean_ms": conn_s["mean"],
+        "p50_ms": conn_s["p50"],
+        "p95_ms": conn_s["p95"],
+        "p99_ms": conn_s["p99"],
+        "max_ms": conn_s["max"],
+        "connect_ms": conn_s,
+        "login_rpc_ms": login_s,
+        "login_completion_ms": total_s,
+        "outcomes": outcomes,
         "retransmit_buckets": buckets,
     }
 

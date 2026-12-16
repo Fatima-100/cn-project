@@ -65,12 +65,20 @@ async def measure_group(
                 "LOGIN",
                 {"student_id": f"e6-{group_name}-{idx}-{int(time.time())}", "credential": "pw"},
             )
+            if login.get("type") != "LOGIN_OK":
+                raise RuntimeError(f"LOGIN failed: {login}")
             tok = login["session"]
             for seq in range(1, n_saves + 1):
                 t0 = time.perf_counter()
-                await rpc("SAVE", {"session": tok, "seq": seq, "qid": f"q{seq}", "answer": "B"})
+                reply = await rpc(
+                    "SAVE", {"session": tok, "seq": seq, "qid": f"q{seq}", "answer": "B"}
+                )
+                if reply.get("type") != "ACK" or reply.get("seq") != seq:
+                    raise RuntimeError(f"SAVE failed: {reply}")
                 latencies_ms.append((time.perf_counter() - t0) * 1000.0)
-            await rpc("HEARTBEAT", {"session": tok})
+            hb = await rpc("HEARTBEAT", {"session": tok})
+            if hb.get("type") != "ACK":
+                raise RuntimeError(f"HEARTBEAT failed: {hb}")
             ok += 1
             writer.close()
             await writer.wait_closed()

@@ -79,7 +79,8 @@ class Metrics:
 
     def observe(self, name: str, value: float) -> None:
         with self._lock:
-            self._interval_hist.setdefault(name, []).append(value)
+            if self._thread is not None:
+                self._interval_hist.setdefault(name, []).append(value)
             samples = self._total_hist.setdefault(name, [])
             n = self._total_n.get(name, 0) + 1
             self._total_n[name] = n

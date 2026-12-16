@@ -26,7 +26,7 @@ import queue
 import sqlite3
 import threading
 import time
-from concurrent.futures import Future
+from concurrent.futures import Future, InvalidStateError
 from typing import Any, Literal
 
 FlushMode = Literal["per_save", "group"]
@@ -34,6 +34,26 @@ FlushMode = Literal["per_save", "group"]
 _SAVE = "save"
 _SUBMIT = "submit"
 _STOP = None  # sentinel that tells the writer thread to exit
+
+
+class AlreadySubmittedError(Exception):
+    """Raised atomically inside the writer transaction when saving to a submitted session."""
+
+
+class QueueFullError(Exception):
+    """Raised when the bounded store write queue is full."""
+
+
+def _complete_future(future: Future[None], error: BaseException | None = None) -> None:
+    """Deliver a Future result or exception safely even if the caller cancelled concurrently."""
+    try:
+        if error is None:
+            future.set_result(None)
+        else:
+            future.set_exception(error)
+    except InvalidStateError:
+        if not future.cancelled():
+            raise
 
 
 class AnswerStore:
@@ -116,6 +136,11 @@ class AnswerStore:
                 db.execute("SAVEPOINT item")
                 try:
                     if kind == _SAVE:
+                        # Atomic submission boundary: reject SAVE if session already submitted.
+                        if db.execute(
+                            "SELECT 1 FROM submissions WHERE session = ?", (args[0],)
+                        ).fetchone():
+                            raise AlreadySubmittedError("Exam already submitted")
                         # Insert, or update only when the new seq is HIGHER (idempotent retry).
                         db.execute(
                             "INSERT INTO answers (session, qid, seq, answer) VALUES (?, ?, ?, ?) "
@@ -139,18 +164,16 @@ class AnswerStore:
             except sqlite3.Error:
                 pass
             for _kind, _args, future in batch:
-                if not future.cancelled():
-                    future.set_exception(exc)
+                _complete_future(future, exc)
             return
         for i, (_kind, _args, future) in enumerate(batch):
-            if future.cancelled():
-                continue
-            if i in failed:
-                future.set_exception(failed[i])
-            else:
-                future.set_result(None)  # only now is the data durable
+            _complete_future(future, failed.get(i))
 
     # ---------------------------------------------------------------- public API
+    @property
+    def queue_depth(self) -> int:
+        """Current number of queued write operations awaiting commit."""
+        return self._queue.qsize()
     def _enqueue(self, kind: str, args: tuple[Any, ...]) -> Future[None]:
         if self._closed:
             raise RuntimeError("AnswerStore is closed")

@@ -17,6 +17,10 @@ dev = [
     "pytest-asyncio>=0.23",
     "ruff>=0.6",
 ]
+repro = [
+    "matplotlib>=3.8",
+    "psutil>=5.9",
+]
 
 [tool.setuptools]
 py-modules = [

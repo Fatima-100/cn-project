@@ -27,8 +27,18 @@ from typing import Any
 import auth
 import protocol as protocol_mod
 from limits import AdmissionController, Decision, LimitsConfig
+from store import AlreadySubmittedError, QueueFullError
 
 logger = logging.getLogger("exam.server_async")
+
+
+def _parse_strict_int(value: Any, *, min_value: int) -> int:
+    """Parse an integer without accepting booleans or truncating floats."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("must be an exact integer")
+    if value < min_value or value >= 2**63:
+        raise ValueError("integer out of range")
+    return value
 
 
 @dataclass
@@ -366,10 +376,8 @@ class ExamAsyncServer:
         if msg_type == "RESUME":
             token = str(msg.get("session", ""))
             try:
-                last_seq = int(msg.get("last_seq", 0))
-                if last_seq < 0:
-                    raise ValueError("negative last_seq")
-            except (TypeError, ValueError):
+                last_seq = _parse_strict_int(msg.get("last_seq", 0), min_value=0)
+            except ValueError:
                 await self._send(
                     writer,
                     "ERR",
@@ -438,11 +446,12 @@ class ExamAsyncServer:
                 return bound_session, True
 
             try:
-                seq = int(msg["seq"])
-                qid = str(msg["qid"])
+                seq = _parse_strict_int(msg["seq"], min_value=1)
+                raw_qid = msg["qid"]
+                if not isinstance(raw_qid, str) or not raw_qid.strip():
+                    raise ValueError("qid must be a non-empty string")
+                qid = raw_qid
                 answer = str(msg.get("answer", ""))
-                if seq < 1 or not qid.strip():
-                    raise ValueError("bad seq or qid")
             except (KeyError, TypeError, ValueError):
                 await self._send(
                     writer,
@@ -450,9 +459,23 @@ class ExamAsyncServer:
                     {"code": "BAD_REQUEST", "text": "SAVE needs integer seq >= 1 and qid"},
                 )
                 return bound_session, True
-            fut = self.store.save(token, qid, seq, answer)
-            # Durability guarantee: ACK only after store Future completes!
-            await self._await_store_future(fut)
+            if hasattr(self.store, "queue_depth"):
+                self.metrics.gauge("store_queue_depth", self.store.queue_depth)
+            try:
+                fut = self.store.save(token, qid, seq, answer)
+                # Durability guarantee: ACK only after store Future completes!
+                await self._await_store_future(fut)
+            except AlreadySubmittedError:
+                await self._send(
+                    writer,
+                    "ERR",
+                    {"code": "ALREADY_SUBMITTED", "text": "Exam already submitted"},
+                )
+                return bound_session, True
+            except QueueFullError:
+                self.metrics.inc("busy_responses")
+                await self._send(writer, "BUSY", {"retry_after_ms": 250})
+                return bound_session, True
             remaining = self.session_mgr.remaining(token)
             await self._send(writer, "ACK", {"seq": seq, "remaining": remaining})
             return bound_session, True
@@ -464,9 +487,7 @@ class ExamAsyncServer:
 
         if msg_type == "SUBMIT":
             try:
-                seq = int(msg["seq"])
-                if seq < 1:
-                    raise ValueError("bad seq")
+                seq = _parse_strict_int(msg["seq"], min_value=1)
             except (KeyError, TypeError, ValueError):
                 await self._send(
                     writer,
@@ -538,13 +559,19 @@ async def run_server(
         await stop_event.wait()
     finally:
         await server.stop()
-        for resource in (server.store, server.session_mgr, server.metrics):
+        for resource in (server.store, server.session_mgr):
             close_fn = getattr(resource, "close", None)
             if callable(close_fn):
                 try:
                     close_fn()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Cleanup error on %s: %s", type(resource).__name__, exc)
+        stop_metrics = getattr(server.metrics, "stop", None)
+        if callable(stop_metrics):
+            try:
+                stop_metrics()
+            except Exception as exc:
+                logger.warning("Metrics stop error: %s", exc)
 
 
 def _parse_args() -> ServerConfig:
