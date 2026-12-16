@@ -90,8 +90,8 @@ Note that even at $2\%$ mobile loss, **~3.96% of clients** experience a $\ge 1.1
 | :--- | :---: | :---: | :--- |
 | E2 `backlog=1024` listen drops | $0$ drops (queue $\gg L_{\text{SYN}}$) | `TcpExtListenOverflows = 0`, `Drops = 0` | Matches; small `backlog=128` overflows if app stalls $>0.64\text{ s}$ |
 | E2 Mobile p99 connect latency (`2%` loss) | $\ge 1.06\text{ s}$ (1st SYN RTO + RTT) | **`1067.35 ± 17.77 ms`** (`2.1%` hit 1 s RTO) | Matches closely; client-side egress loss is one-way ($p=2\%$) vs symmetric ($q=3.96\%$) |
-| E4 `short_lived` `TIME_WAIT` accumulation | $R \times 60\text{ s}$ (hits port/bucket cap) | **`14,802 ± 3,217`** (hit `16,384` `tcp_max_tw_buckets` cap) | Kernel `tcp_max_tw_buckets=16384` caps `TIME_WAIT` before ephemeral port exhaustion; `tcp_fin_timeout=5` did **not** shorten `TIME_WAIT` (`30/30` still active at $11\text{ s}$) |
-| E4 `persistent` vs `short_lived` throughput | Persistent eliminates handshake/TW churn | **`69,440`** vs **`1,341`** req/s (**~52×** faster) | Matches; persistent `TIME_WAIT` occurs only on final teardown |
+| E4 `short_lived` `TIME_WAIT` accumulation | $R \times 60\text{ s}$ (1 `TIME_WAIT` per closed request) | Real E4 (3,000 `HEARTBEAT` RPCs × 5 seeds): `short_lived` **`3,097.2 ± 4.2`** `TIME_WAIT` vs `persistent` **`57.4 ± 21.7`** (**54×** fewer) | Matches; `tcp_fin_timeout=5` did **not** shorten Linux's 60 s `TIME_WAIT` (`30/30` still active at $11\text{ s}$) |
+| E4 `persistent` vs `short_lived` throughput | Persistent eliminates handshake/TW churn | **`1,540.0 ± 499.1`** vs **`714.3 ± 309.8`** req/s (~2.2× faster; `p95` `59.4 ms` vs `321.7 ms`, **5.4×** better) | Matches; persistent `TIME_WAIT` occurs only on final teardown |
 | E7 Slow-client eviction (`pre_login_timeout_s=10`) | Evict 100% at $10{,}000\text{ ms}$ | **`200/200` evicted** at **`10,058.2 ± 54.5 ms`** | Matches within $0.6\%$ (event-loop scheduling overhead) |
 
 ---

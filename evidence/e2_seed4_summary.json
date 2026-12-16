@@ -1,0 +1,20 @@
+{
+  "experiment": "E2_burst_10s",
+  "config": "e2_burst_10s",
+  "seed": 4,
+  "n_clients": 200,
+  "arrival_s": 4.0,
+  "backlog": 128,
+  "total": 200,
+  "ok": 200,
+  "failed": 0,
+  "mean_ms": 75.942,
+  "p50_ms": 60.389,
+  "p95_ms": 94.756,
+  "p99_ms": 1082.275,
+  "max_ms": 1106.922,
+  "retransmit_buckets": {
+    "0_rto": 197,
+    "1_rto_1s": 3
+  }
+}

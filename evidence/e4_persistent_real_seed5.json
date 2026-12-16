@@ -1,0 +1,18 @@
+{
+  "mode": "persistent",
+  "n_clients": 100,
+  "requests_per_client": 30,
+  "total_ok": 3000,
+  "eaddrnotavail_errors": 0,
+  "other_errors": 0,
+  "elapsed_s": 1.48,
+  "rate_per_s": 2026.59,
+  "mean_ms": 36.721,
+  "p50_ms": 19.813,
+  "p95_ms": 54.718,
+  "p99_ms": 527.706,
+  "time_wait_before": 400,
+  "time_wait_after": 455,
+  "time_wait_delta": 55,
+  "seed": 5
+}

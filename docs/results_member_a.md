@@ -25,13 +25,13 @@ Confidence intervals use Student's $t$-distribution ($t_{0.975,\,df=4} = 2.776$ 
 
 ## E4 — `TIME_WAIT`, Connection Reuse & `tcp_fin_timeout` Check (Task A9, Transport Items 3 & 8)
 
-- **Setup:** 200 concurrent workers × 50 requests = 10,000 requests per seed (5 seeds) from `exam_client_hostel` → `exam_server:9000`, comparing `persistent` vs `short_lived` connections.
-- **Raw outputs:** `results/E4_timewait/e4_timewait_{persistent,short_lived}/{1..5}/summary.json`.
+- **Setup:** 100 concurrent workers × 30 real `HEARTBEAT` → `ACK` RPCs = 3,000 ACKed requests per seed (5 seeds) from `exam_client_hostel` → `exam_server:9001` (started with `--session-rate 5000 --session-burst 5000 --max-per-ip 3000`), comparing `persistent` vs `short_lived` connections.
+- **Tracked evidence:** `evidence/e4_persistent_real_seed{1..5}.json` and `evidence/e4_short_lived_real_seed{1..5}.json`.
 
-| Mode | Elapsed (s) | Throughput (req/s) | Peak `TIME_WAIT` (`ss -tan`) |
+| Mode | Throughput (req/s) | p95 Latency (ms) | `TIME_WAIT` Delta (`ss -tan`) |
 | :--- | :---: | :---: | :---: |
-| **`persistent`** | **0.173 ± 0.131** | **69,440 ± 29,717** | **501 ± 360** *(teardown only)* |
-| **`short_lived`** | **14.301 ± 13.653** | **1,341 ± 1,705** | **14,802 ± 3,217** *(hit `16,384` cap)* |
+| **`persistent`** | **1,540.0 ± 499.1** | **59.4 ± 22.0** | **57.4 ± 21.7** *(teardown only)* |
+| **`short_lived`** | **714.3 ± 309.8** *(~2.2× slower)* | **321.7 ± 131.6** *(5.4× worse)* | **3,097.2 ± 4.2** *(54× more)* |
 
 ### Empirical Kernel Check: Does `net.ipv4.tcp_fin_timeout` Shorten `TIME_WAIT`?
 Run inside a fresh container on `labnet_server_net` with `--sysctl net.ipv4.tcp_fin_timeout=5`:

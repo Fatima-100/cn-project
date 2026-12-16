@@ -1,0 +1,18 @@
+{
+  "mode": "short_lived",
+  "n_clients": 100,
+  "requests_per_client": 30,
+  "total_ok": 3000,
+  "eaddrnotavail_errors": 0,
+  "other_errors": 0,
+  "elapsed_s": 4.396,
+  "rate_per_s": 682.47,
+  "mean_ms": 140.952,
+  "p50_ms": 110.202,
+  "p95_ms": 290.588,
+  "p99_ms": 468.614,
+  "time_wait_before": 9792,
+  "time_wait_after": 12888,
+  "time_wait_delta": 3096,
+  "seed": 4
+}

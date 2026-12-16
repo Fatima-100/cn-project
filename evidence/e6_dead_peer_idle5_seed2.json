@@ -1,0 +1,7 @@
+{
+  "client_src_port": 35822,
+  "server_detected_s": 5.54,
+  "max_wait_s": 20,
+  "kernel_keepalive_formula_s": 90,
+  "seed": 2
+}

@@ -40,11 +40,13 @@ run_e3() {
 
 run_e4() {
     echo "[run_all] === E4: TIME_WAIT and connection reuse (seeds: ${SEEDS}) ==="
+    echo "[run_all] NOTE: Start server with --session-rate 5000 --session-burst 5000 --max-per-ip 3000"
     for MODE in persistent short_lived; do
         for SEED in ${SEEDS}; do
             python3 experiments/e4_timewait.py \
                 --config experiments/configs/e4_timewait.yaml \
-                --host "${HOST}" --port "${PORT}" --mode "${MODE}" --seed "${SEED}"
+                --host "${HOST}" --port "${PORT}" --mode "${MODE}" \
+                --n-clients 100 --reqs 30 --seed "${SEED}"
         done
     done
 }

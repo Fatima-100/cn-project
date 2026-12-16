@@ -1,0 +1,110 @@
+=== 2026-12-11T22:36:12Z ===
+Total: 6
+TCP:   30 (estab 0, closed 28, orphaned 0, timewait 0)
+
+Transport Total     IP        IPv6
+RAW	  0         0         0        
+UDP	  1         1         0        
+TCP	  2         2         0        
+INET	  3         3         0        
+FRAG	  0         0         0        
+
+=== 2026-12-11T22:36:14Z ===
+Total: 7
+TCP:   46 (estab 0, closed 44, orphaned 0, timewait 0)
+
+Transport Total     IP        IPv6
+RAW	  0         0         0        
+UDP	  1         1         0        
+TCP	  2         2         0        
+INET	  3         3         0        
+FRAG	  0         0         0        
+
+=== 2026-12-11T22:36:15Z ===
+Total: 7
+TCP:   45 (estab 0, closed 43, orphaned 0, timewait 0)
+
+Transport Total     IP        IPv6
+RAW	  0         0         0        
+UDP	  1         1         0        
+TCP	  2         2         0        
+INET	  3         3         0        
+FRAG	  0         0         0        
+
+=== 2026-12-11T22:36:16Z ===
+Total: 7
+TCP:   30 (estab 0, closed 28, orphaned 0, timewait 0)
+
+Transport Total     IP        IPv6
+RAW	  0         0         0        
+UDP	  1         1         0        
+TCP	  2         2         0        
+INET	  3         3         0        
+FRAG	  0         0         0        
+
+=== 2026-12-11T22:36:17Z ===
+Total: 44
+TCP:   90 (estab 37, closed 51, orphaned 2, timewait 0)
+
+Transport Total     IP        IPv6
+RAW	  0         0         0        
+UDP	  1         1         0        
+TCP	  39        39        0        
+INET	  40        40        0        
+FRAG	  0         0         0        
+
+=== 2026-12-11T22:36:18Z ===
+Total: 103
+TCP:   156 (estab 96, closed 58, orphaned 2, timewait 0)
+
+Transport Total     IP        IPv6
+RAW	  0         0         0        
+UDP	  1         1         0        
+TCP	  98        98        0        
+INET	  99        99        0        
+FRAG	  0         0         0        
+
+=== 2026-12-11T22:36:20Z ===
+Total: 163
+TCP:   221 (estab 156, closed 63, orphaned 6, timewait 0)
+
+Transport Total     IP        IPv6
+RAW	  0         0         0        
+UDP	  1         1         0        
+TCP	  158       158       0        
+INET	  159       159       0        
+FRAG	  0         0         0        
+
+=== 2026-12-11T22:36:21Z ===
+Total: 210
+TCP:   265 (estab 203, closed 60, orphaned 0, timewait 0)
+
+Transport Total     IP        IPv6
+RAW	  0         0         0        
+UDP	  1         1         0        
+TCP	  205       205       0        
+INET	  206       206       0        
+FRAG	  0         0         0        
+
+=== 2026-12-11T22:36:22Z ===
+Total: 256
+TCP:   288 (estab 249, closed 37, orphaned 2, timewait 0)
+
+Transport Total     IP        IPv6
+RAW	  0         0         0        
+UDP	  1         1         0        
+TCP	  251       251       0        
+INET	  252       252       0        
+FRAG	  0         0         0        
+
+=== 2026-12-11T22:36:23Z ===
+Total: 257
+TCP:   284 (estab 250, closed 32, orphaned 0, timewait 0)
+
+Transport Total     IP        IPv6
+RAW	  0         0         0        
+UDP	  1         1         0        
+TCP	  252       252       0        
+INET	  253       253       0        
+FRAG	  0         0         0        
+

@@ -3,7 +3,7 @@
 **Course:** Computer Networks — Assignment 3  
 **Team:** Member A (`Fatima Sajid`, Tech Lead & Infrastructure), Member B (`Umm-e-Aimen`, Protocol, Persistence & Correctness), Member C (`Manahil Amin`, Load Generation, Metrics & Analysis)  
 **Repository:** https://github.com/Fatima-100/cn-project  
-**Release Tag:** `v1.0`
+**Release Tag:** `v1.1`
 
 ---
 
@@ -83,7 +83,7 @@ An online university exam with $N = 2{,}000$ concurrent students exhibits sharp,
 | :--- | :--- | :--- | :--- |
 | Queue sizing (A11) | $\lambda_{10}=200\text{ conn/s}$, $L_{\text{SYN}}=7$, `backlog=128` overflows if stall $>0.64\text{ s}$ | `0` drops at `backlog=1024` | Matches; bursty arrivals increase peak above steady average |
 | `TIME_WAIT` & ports (A11) | $N_{\text{TW}} = R \times 60\text{ s}$; $28{,}232$ ports → $R_{\max}=470.5\text{ conn/s}$ | Real E4 (3,000 RPCs): `short_lived` **`3,097`** `TIME_WAIT` vs `persistent` **`57`** (**54×** fewer; `p95` 5.4× better) | Matches; `tcp_fin_timeout=5` did not shorten Linux's 60 s `TIME_WAIT` |
-| SYN-loss setup delay (A11) | Mobile $p=2\%$ → p99 $\ge 1.06\text{ s}$ (1st SYN RTO) | **`1067.35 ± 17.77 ms`** across `128 / 1024 / 4096` sweep | Matches within 1% |
+| SYN-loss setup delay (A11) | Mobile $p=2\%$ → p99 $\ge 1.06\text{ s}$ (1st SYN RTO) | 5-seed mobile burst (`backlog=1024`): **`1067.35 ± 17.77 ms`**; 1-run/backlog sweep (`128/1024/4096`): `1070.1 / 1068.5 / 1067.0 ms` | Matches within 1% |
 | Dead-peer detection (C11) | Idle/heartbeat $5\text{ s}$ vs Keep-alive $60 + 10\times 3 = 90\text{ s}$ | Server-side `iptables DROP`: idle **`5.54 ± 0.16 s`**; kernel `SO_KEEPALIVE` **`92.59 s`** | Both match formulas closely (+1 s `ss` polling & timer jitter) |
 | M/M/1 & Little's Law (C11) | Steady 66.7 SAVE/s vs Spike 400 SUBMIT/s | Group commit: ~30 ms vs per-save: ~4,000 ms | M/M/1 breaks under batching (`group` commit amortizes `fsync`) |
 
