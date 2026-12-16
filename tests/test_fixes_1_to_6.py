@@ -149,3 +149,81 @@ def test_fix5_savepoint_isolates_bad_item_in_group_commit() -> None:
             assert len(st.held("sess-1")) == 10
         finally:
             st.close()
+
+
+def test_wrong_passwords_cannot_lock_out_legit_student() -> None:
+    """6 wrong password guesses must not consume S0001's login throttle bucket."""
+
+    async def _run() -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "lockout.db")
+            st = store_mod.AnswerStore(db)
+            sm = session_mod.SessionManager(duration_s=3600.0, db_path=db + ".sessions")
+            srv = ExamAsyncServer(
+                session_mgr=sm,
+                store=st,
+                protocol=protocol,
+                config=ServerConfig(
+                    host="127.0.0.1",
+                    port=0,
+                    students={"S0001": "realpw"},
+                ),
+            )
+            await srv.start()
+            try:
+                r, w = await asyncio.open_connection("127.0.0.1", srv.bound_port)
+                for _ in range(6):
+                    bad = await _rpc(r, w, "LOGIN", {"student_id": "S0001", "credential": "wrong"})
+                    assert bad["type"] == "ERR" and bad["code"] == "BAD_CREDENTIALS"
+
+                # Real student with correct password must get LOGIN_OK, NOT BUSY
+                ok = await _rpc(r, w, "LOGIN", {"student_id": "S0001", "credential": "realpw"})
+                assert ok["type"] == "LOGIN_OK"
+                w.close()
+                await w.wait_closed()
+            finally:
+                await srv.stop()
+                st.close()
+                sm.close()
+
+    asyncio.run(_run())
+
+
+def test_crash_between_store_submit_and_session_submit_still_blocks_save() -> None:
+    """Even if session state is still ACTIVE after crash, store.is_submitted blocks SAVE."""
+
+    async def _run() -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "crashsub.db")
+            st = store_mod.AnswerStore(db)
+            sm = session_mod.SessionManager(duration_s=3600.0, db_path=db + ".sessions")
+            srv = ExamAsyncServer(
+                session_mgr=sm,
+                store=st,
+                protocol=protocol,
+                config=ServerConfig(host="127.0.0.1", port=0),
+            )
+            await srv.start()
+            try:
+                r, w = await asyncio.open_connection("127.0.0.1", srv.bound_port)
+                ok = await _rpc(r, w, "LOGIN", {"student_id": "S0002", "credential": "pw"})
+                tok = ok["session"]
+                await _rpc(r, w, "SAVE", {"session": tok, "seq": 1, "qid": "Q1", "answer": "A"})
+
+                # Simulate crash after store.mark_submitted committed but BEFORE session updated
+                st.mark_submitted(tok, 2).result(timeout=2.0)
+                assert sm.lookup(tok).state != session_mod.SessionState.SUBMITTED
+
+                # SAVE must STILL be rejected with ALREADY_SUBMITTED
+                rej = await _rpc(
+                    r, w, "SAVE", {"session": tok, "seq": 3, "qid": "Q1", "answer": "D"}
+                )
+                assert rej["type"] == "ERR" and rej["code"] == "ALREADY_SUBMITTED"
+                w.close()
+                await w.wait_closed()
+            finally:
+                await srv.stop()
+                st.close()
+                sm.close()
+
+    asyncio.run(_run())

@@ -109,6 +109,9 @@ class _MockStore:
         fut.set_result(None)
         return fut
 
+    def is_submitted(self, session: str) -> bool:
+        return session in self.submitted
+
     def flush_all(self) -> None:
         while self.pending_futures:
             self.pending_futures.pop(0).set_result(None)

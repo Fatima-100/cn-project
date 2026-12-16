@@ -337,16 +337,16 @@ class ExamAsyncServer:
                 )
                 return bound_session, True
 
-            decision = self.limits.on_login_attempt(student_id, peer_ip)
-            if decision.decision != Decision.ALLOW:
-                self.metrics.inc("busy_responses")
-                await self._send(writer, "BUSY", {"retry_after_ms": decision.retry_after_ms})
-                return bound_session, True
-
             if not auth.credential_ok(self.config.students, student_id, msg.get("credential")):
                 await self._send(
                     writer, "ERR", {"code": "BAD_CREDENTIALS", "text": "Wrong ID or password"}
                 )
+                return bound_session, True
+
+            decision = self.limits.on_login_attempt(student_id, peer_ip)
+            if decision.decision != Decision.ALLOW:
+                self.metrics.inc("busy_responses")
+                await self._send(writer, "BUSY", {"retry_after_ms": decision.retry_after_ms})
                 return bound_session, True
 
             sess = self.session_mgr.create(student_id)
@@ -416,7 +416,7 @@ class ExamAsyncServer:
 
         if msg_type == "SAVE":
             sess = self.session_mgr.lookup(token)
-            if getattr(sess, "state", None) == "SUBMITTED":
+            if getattr(sess, "state", None) == "SUBMITTED" or self.store.is_submitted(token):
                 await self._send(
                     writer,
                     "ERR",

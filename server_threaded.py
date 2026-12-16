@@ -178,7 +178,10 @@ class ThreadedExamServer:
             self._send(conn, "ACK", {"remaining": self.sessions.remaining(token)})
         elif msg_type == "SAVE":
             sess_obj = self.sessions.lookup(token)
-            if sess_obj is not None and sess_obj.state == "SUBMITTED":
+            if (
+                (sess_obj is not None and sess_obj.state == "SUBMITTED")
+                or self.store.is_submitted(token)
+            ):
                 self._error(conn, "ALREADY_SUBMITTED", "Exam already submitted")
                 return False
             if self.sessions.remaining(token) <= 0:
