@@ -156,7 +156,16 @@ def measure_server_dead_peer(
     try:
         for _ in range(max_wait_s):
             out = subprocess.check_output(
-                ["docker", "exec", server_container, "ss", "-tn", f"sport = :{port}"],
+                [
+                    "docker",
+                    "exec",
+                    server_container,
+                    "ss",
+                    "-tn",
+                    "state",
+                    "established",
+                    f"sport = :{port}",
+                ],
                 text=True,
             )
             if f":{src_port}" not in out:
