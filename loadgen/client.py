@@ -319,6 +319,8 @@ async def run_client(
                 rec.saves_acked += 1
             elif r:
                 rec.errors.append(f"SAVE:{r.get('type')}:{r.get('code')}")
+            else:
+                rec.errors.append("SAVE:NO_REPLY")
             next_save = time.monotonic() + p.autosave_s * rng.uniform(*jit)
         if now >= next_hb and now < exam_start + submit_offset:
             await call("HEARTBEAT", "heartbeat", session=session)
@@ -331,8 +333,11 @@ async def run_client(
     if r and r.get("type") == "ACK" and r.get("final"):
         rec.submit_ms = (time.monotonic() - t0) * 1000.0
         rec.final_seq = seq
-        rec.ok = True
-        inc("client_ok")
+        if not rec.errors:
+            rec.ok = True
+            inc("client_ok")
+        else:
+            inc("client_failed")
     else:
         rec.errors.append(f"SUBMIT:{r}")
         inc("client_failed")

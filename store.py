@@ -139,9 +139,12 @@ class AnswerStore:
             except sqlite3.Error:
                 pass
             for _kind, _args, future in batch:
-                future.set_exception(exc)
+                if not future.cancelled():
+                    future.set_exception(exc)
             return
         for i, (_kind, _args, future) in enumerate(batch):
+            if future.cancelled():
+                continue
             if i in failed:
                 future.set_exception(failed[i])
             else:

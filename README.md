@@ -1,5 +1,7 @@
 # Scalable Online-Exam Server (CN Assignment 3)
 
+This project was developed by our team—Fatima Sajid, Umm-e-Aimen, and Manahil Amin—with AI assistance documented in our [AI usage declaration](AI_USAGE.md).
+
 Transport-layer design, load testing, and hardening of an online-exam server supporting 2,000 concurrent students across heterogeneous networks (NAT-ed campus lab, home broadband, mobile).
 
 ## Architecture Overview

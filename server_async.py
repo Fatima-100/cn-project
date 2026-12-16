@@ -349,7 +349,7 @@ class ExamAsyncServer:
                 await self._send(writer, "BUSY", {"retry_after_ms": decision.retry_after_ms})
                 return bound_session, True
 
-            sess = self.session_mgr.create(student_id)
+            sess = await asyncio.to_thread(self.session_mgr.create, student_id)
             token = sess.token if hasattr(sess, "token") else str(sess)
             old_conn = self.limits.bind_session_connection(token, conn_id)
             self._close_stale_connection(old_conn)
@@ -365,7 +365,17 @@ class ExamAsyncServer:
 
         if msg_type == "RESUME":
             token = str(msg.get("session", ""))
-            last_seq = int(msg.get("last_seq", 0))
+            try:
+                last_seq = int(msg.get("last_seq", 0))
+                if last_seq < 0:
+                    raise ValueError("negative last_seq")
+            except (TypeError, ValueError):
+                await self._send(
+                    writer,
+                    "ERR",
+                    {"code": "BAD_REQUEST", "text": "last_seq must be an integer >= 0"},
+                )
+                return bound_session, True
             if not token or self.session_mgr.lookup(token) is None:
                 await self._send(
                     writer, "ERR", {"code": "INVALID_SESSION", "text": "Unknown session"}
@@ -377,7 +387,7 @@ class ExamAsyncServer:
             old_conn = self.limits.bind_session_connection(token, conn_id)
             self._close_stale_connection(old_conn)
 
-            self.session_mgr.resume(token, last_seq)
+            await asyncio.to_thread(self.session_mgr.resume, token, last_seq)
             held = self.store.held(token)
             remaining = self.session_mgr.remaining(token)
             await self._send(writer, "RESUME_OK", {"held": held, "remaining": remaining})
@@ -427,9 +437,19 @@ class ExamAsyncServer:
                 await self._send(writer, "ERR", {"code": "TIME_UP", "text": "Exam time is over"})
                 return bound_session, True
 
-            seq = int(msg["seq"])
-            qid = str(msg["qid"])
-            answer = str(msg.get("answer", ""))
+            try:
+                seq = int(msg["seq"])
+                qid = str(msg["qid"])
+                answer = str(msg.get("answer", ""))
+                if seq < 1 or not qid.strip():
+                    raise ValueError("bad seq or qid")
+            except (KeyError, TypeError, ValueError):
+                await self._send(
+                    writer,
+                    "ERR",
+                    {"code": "BAD_REQUEST", "text": "SAVE needs integer seq >= 1 and qid"},
+                )
+                return bound_session, True
             fut = self.store.save(token, qid, seq, answer)
             # Durability guarantee: ACK only after store Future completes!
             await self._await_store_future(fut)
@@ -443,7 +463,17 @@ class ExamAsyncServer:
             return bound_session, True
 
         if msg_type == "SUBMIT":
-            seq = int(msg["seq"])
+            try:
+                seq = int(msg["seq"])
+                if seq < 1:
+                    raise ValueError("bad seq")
+            except (KeyError, TypeError, ValueError):
+                await self._send(
+                    writer,
+                    "ERR",
+                    {"code": "BAD_REQUEST", "text": "SUBMIT needs integer seq >= 1"},
+                )
+                return bound_session, True
             fut = self.store.mark_submitted(token, seq)
             await self._await_store_future(fut)
             await asyncio.to_thread(self.session_mgr.mark_submitted, token)

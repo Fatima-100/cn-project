@@ -1,9 +1,9 @@
 # Scalable Online-Exam Server (2,000 Students): Transport-Layer Design, Load Testing, and Hardening
 
 **Course:** Computer Networks — Assignment 3  
-**Team:** Member A (`Fatima Sajid`, Tech Lead & Infrastructure), Member B (`Umm-e-Aimen`, Protocol, Persistence & Correctness), Member C (`Manahil Amin`, Load Generation, Metrics & Analysis)  
+**Team:** This project was developed by our team—Fatima Sajid (Member A, Tech Lead & Infrastructure), Umm-e-Aimen (Member B, Protocol, Persistence & Correctness), and Manahil Amin (Member C, Load Generation, Metrics & Analysis)—with AI assistance documented in our AI usage declaration (`AI_USAGE.md`).  
 **Repository:** https://github.com/Fatima-100/cn-project  
-**Release Tag:** `v1.1`
+**Release Tag:** `v1.2`
 
 ---
 

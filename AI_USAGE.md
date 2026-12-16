@@ -1,6 +1,6 @@
 # AI Usage Declaration
 
-Per course and team ground rules, core server, persistence, session, and admission-control logic is hand-written by team members. AI assistance is restricted to boilerplate, tests, and helper scripts, and every use is logged below.
+This project was developed by our team—Fatima Sajid, Umm-e-Aimen, and Manahil Amin—with AI assistance documented transparently below. Every AI-assisted contribution across scaffolding, code, tests, scripts, and documentation is logged by date, member, tool, purpose, and files.
 
 | Date | Member | Tool | Purpose | Files |
 | :--- | :--- | :--- | :--- | :--- |
