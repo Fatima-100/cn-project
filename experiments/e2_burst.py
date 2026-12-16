@@ -17,11 +17,16 @@ import csv
 import json
 import random
 import statistics
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import protocol  # noqa: E402
 
 
 def classify_retransmit_bucket(connect_ms: float) -> str:
@@ -41,6 +46,8 @@ async def _single_connect(
     delay_s: float,
     timeout_s: float,
     hold_s: float,
+    client_idx: int = 0,
+    send_login: bool = True,
 ) -> dict[str, Any]:
     if delay_s > 0:
         await asyncio.sleep(delay_s)
@@ -52,6 +59,30 @@ async def _single_connect(
             timeout=timeout_s,
         )
         connect_ms = (time.monotonic() - t0) * 1000.0
+        login_ms = 0.0
+        outcome = "ok"
+
+        if send_login:
+            t_login = time.monotonic()
+            writer.write(
+                protocol.encode(
+                    "LOGIN", {"student_id": f"E2-{client_idx}", "credential": "pw"}
+                )
+            )
+            await writer.drain()
+            dec = protocol.FrameDecoder()
+            reply = None
+            while reply is None:
+                chunk = await asyncio.wait_for(reader.read(4096), timeout=timeout_s)
+                if not chunk:
+                    break
+                msgs = dec.feed(chunk)
+                if msgs:
+                    reply = msgs[0]
+            login_ms = (time.monotonic() - t_login) * 1000.0
+            if not reply or reply.get("type") != "LOGIN_OK":
+                outcome = f"login_{reply.get('type') if reply else 'eof'}"
+
         if hold_s > 0:
             await asyncio.sleep(hold_s)
         writer.close()
@@ -61,16 +92,23 @@ async def _single_connect(
             pass
         return {
             "connect_ms": round(connect_ms, 3),
-            "outcome": "ok",
+            "login_ms": round(login_ms, 3),
+            "outcome": outcome,
             "bucket": classify_retransmit_bucket(connect_ms),
         }
     except TimeoutError:
         connect_ms = (time.monotonic() - t0) * 1000.0
-        return {"connect_ms": round(connect_ms, 3), "outcome": "timeout", "bucket": "timeout"}
+        return {
+            "connect_ms": round(connect_ms, 3),
+            "login_ms": 0.0,
+            "outcome": "timeout",
+            "bucket": "timeout",
+        }
     except OSError as exc:
         connect_ms = (time.monotonic() - t0) * 1000.0
         return {
             "connect_ms": round(connect_ms, 3),
+            "login_ms": 0.0,
             "outcome": f"oserror_{exc.errno}",
             "bucket": "error",
         }
@@ -84,12 +122,15 @@ async def run_burst(
     seed: int,
     timeout_s: float = 15.0,
     hold_s: float = 0.5,
+    send_login: bool = True,
 ) -> list[dict[str, Any]]:
     rng = random.Random(seed)
     delays = sorted(rng.uniform(0.0, arrival_s) for _ in range(n_clients))
     tasks = [
-        asyncio.create_task(_single_connect(host, port, d, timeout_s, hold_s))
-        for d in delays
+        asyncio.create_task(
+            _single_connect(host, port, d, timeout_s, hold_s, idx, send_login)
+        )
+        for idx, d in enumerate(delays)
     ]
     return list(await asyncio.gather(*tasks))
 
@@ -124,10 +165,12 @@ def write_outputs(out_dir: Path, records: list[dict[str, Any]], meta: dict[str, 
     out_dir.mkdir(parents=True, exist_ok=True)
     csv_path = out_dir / "connect_latencies.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["client_id", "connect_ms", "outcome", "bucket"])
+        writer = csv.DictWriter(
+            f, fieldnames=["client_id", "connect_ms", "login_ms", "outcome", "bucket"]
+        )
         writer.writeheader()
         for idx, rec in enumerate(records):
-            writer.writerow({"client_id": idx, **rec})
+            writer.writerow({"client_id": idx, "login_ms": 0.0, **rec})
 
     summary = {**meta, **summarize_results(records)}
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

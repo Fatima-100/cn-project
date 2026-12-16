@@ -160,6 +160,7 @@ async def run_client(
     seq = 0
     answers: dict[int, tuple[str, str]] = {}  # seq -> (qid, answer) sent and ACKed or in flight
     acked_up_to = 0
+    terminal_save_errors = 0
 
     async def connect_with_retry(first: bool) -> bool:
         nonlocal conn
@@ -318,8 +319,10 @@ async def run_client(
                 acked_up_to = max(acked_up_to, seq)
                 rec.saves_acked += 1
             elif r:
+                terminal_save_errors += 1
                 rec.errors.append(f"SAVE:{r.get('type')}:{r.get('code')}")
             else:
+                terminal_save_errors += 1
                 rec.errors.append("SAVE:NO_REPLY")
             next_save = time.monotonic() + p.autosave_s * rng.uniform(*jit)
         if now >= next_hb and now < exam_start + submit_offset:
@@ -333,7 +336,7 @@ async def run_client(
     if r and r.get("type") == "ACK" and r.get("final"):
         rec.submit_ms = (time.monotonic() - t0) * 1000.0
         rec.final_seq = seq
-        if not rec.errors:
+        if terminal_save_errors == 0:
             rec.ok = True
             inc("client_ok")
         else:

@@ -3,7 +3,7 @@
 **Course:** Computer Networks — Assignment 3  
 **Team:** This project was developed by our team—Fatima Sajid (Member A, Tech Lead & Infrastructure), Umm-e-Aimen (Member B, Protocol, Persistence & Correctness), and Manahil Amin (Member C, Load Generation, Metrics & Analysis)—with AI assistance documented in our AI usage declaration (`AI_USAGE.md`).  
 **Repository:** https://github.com/Fatima-100/cn-project  
-**Release Tag:** `v1.2`
+**Release Tag:** `v1.3`
 
 ---
 
@@ -38,6 +38,40 @@ An online university exam with $N = 2{,}000$ concurrent students exhibits sharp,
 
 ## §3 System and Protocol Design
 
+```mermaid
+flowchart LR
+  subgraph Clients["Heterogeneous Student Clients (2,000)"]
+    C1["Campus Lab (50%)\nlab_net 10.10.10.0/24\n100 Mbps / 2 ms / 0%"]
+    C2["Broadband (30%)\nhostel_net 10.10.20.0/24\n10 Mbps / 15 ms / 0.1%"]
+    C3["Mobile (20%)\nmobile_net 10.10.30.0/24\n2 Mbps / 60±20 ms / 2%"]
+  end
+  R["exam_router\nMASQUERADE NAT (lab_net -> 10.10.40.2)\ntc netem / tbf profiles"]
+  subgraph Server["exam_server (10.10.40.10:9000, 2 CPU / 2 GB)"]
+    L["limits.py\nNAT-aware caps & token buckets"]
+    A["server_async.py (V3)\nasyncio epoll loop + auth.py"]
+    S["session.py\nmonotonic + persisted deadline"]
+    D["store.py\nSQLite-WAL group-commit thread"]
+  end
+  T["exam_tcpdump sidecar\n(shared network namespace)"]
+  C1 --> R
+  C2 --> R
+  C3 --> R
+  R --> L --> A
+  A --> S
+  A --> D
+  Server --- T
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> NEW : LOGIN_OK (128-bit token, last_seq)
+  NEW --> ACTIVE : GET_PAPER / SAVE / HEARTBEAT
+  ACTIVE --> ACTIVE : SAVE (highest seq wins) / RESUME
+  ACTIVE --> SUBMITTED : SUBMIT (one-way durable lock)
+  NEW --> SUBMITTED : SUBMIT
+  SUBMITTED --> [*] : SAVE rejected (ALREADY_SUBMITTED)
+```
+
 - **Framing (`protocol.py`):** 4-byte big-endian unsigned length prefix + UTF-8 JSON body; strict 64 KB maximum frame check before buffering; 16 KB chunked question paper (`PAPER_CHUNK {i, n, data}`).
 - **Protocol State Machine (`docs/protocol.md`, `session.py`):** `NEW → ACTIVE → SUBMITTED`. Messages: `LOGIN/LOGIN_OK`, `GET_PAPER/PAPER_CHUNK`, `SAVE/ACK`, `HEARTBEAT/ACK`, `SUBMIT/ACK(final:true)`, `RESUME/RESUME_OK`, `BUSY {retry_after_ms}`, `ERR {code, text}`.
 - **Idempotency & Durability (`store.py`):** SQLite `WAL` mode with `synchronous=FULL` and `UNIQUE(session, qid)` using `ON CONFLICT DO UPDATE ... WHERE excluded.seq > answers.seq`. A single writer thread batches commits (`group` mode: `window_ms=10, max_batch=100` vs `per_save`), completing each `Future` **only after** the durable `COMMIT`. Server timers persist an absolute deadline and use `time.monotonic()` at runtime.
@@ -68,9 +102,9 @@ An online university exam with $N = 2{,}000$ concurrent students exhibits sharp,
 | :--- | :---: | :--- |
 | **E1** (Concurrency, 40 runs) | Concurrency models | Both V1 and V3 completed up to 2,000 clients with **0 failures** across 40 runs. V3 kept `SUBMIT` p95 flatter (**40 → 46 ms** vs V1 **44 → 92 ms**) with flat thread count, but used more RSS (**180 MB** vs V1 **94 MB**) and saw `LOGIN` p95 jump from **6 ms** to **~820 ms** at 1,000 clients. V2 (`server_pool.py`) starves client `max_workers + 1` under persistent sockets (`test_v2_bounded_pool_starves_beyond_max_workers`). |
 | **E2** (Burst & Backlog Sweep) | **Items 1 & 2** | Real server backlog sweep (`ss -tln` verified `128`, `1024`, `4096`; 500 mobile `2%`-loss connects / 5 s): `p99 = 1070.1 ms` (`128`), `1068.5 ms` (`1024`), `1067.0 ms` (`4096`), `max = 2112.4 ms` at `128` (`8–10` hits on 1 s Linux SYN RTO); `nstat` recorded `TcpExtListenOverflows = 0`, `TcpExtListenDrops = 0`. 5-seed mobile burst: `p50 = 61.40 ± 1.32 ms`, `p99 = 1067.35 ± 17.77 ms`. |
-| **E3** (Deadline Spike, 5 seeds + Linux pcap) | **Item 5** | Group commit reduced median `SUBMIT` latency from **~4,000 ms** (`per_save`) to **~30 ms** (`group`, 10 ms window; Jain 0.76–0.80 vs 0.95–0.96). On Linux Docker lab (`e3_nagle_demo.py`), `TCP_NODELAY=on` averaged **`0.453 ms`** vs `off` **`44.091 ms`** (**~97× slower**); `tcpdump` (`evidence/nagle_linux_nodelay_off.pcap`) captured **`+40.586 ms`** and **`+42.864 ms`** Linux delayed-ACK stalls after each 4-byte header. |
+| **E3** (Deadline Spike, 5 seeds — authoritative table `docs/results_member_b.md` + Linux pcap) | **Item 5** | Authoritative 5-seed deadline spike (`SUBMIT` response time): `nodelay_on_group` p50 **`29.51 ± 4.67 ms`**, p99 **`144.19 ± 99.49 ms`**, Jain **`0.69 ± 0.23`**, **`0` failed**; `nodelay_off_group` p50 **`29.61 ± 3.37 ms`**, Jain **`0.75 ± 0.15`**, **`0` failed**; `nodelay_on_per_save` p50 **`3,994.50 ± 1,544.38 ms`**, p99 **`9,299.59 ± 8,887.92 ms`**, Jain **`0.87 ± 0.21`**, **`160` failed**; `nodelay_off_per_save` p50 **`4,565.58 ± 1,419.52 ms`**, Jain **`0.87 ± 0.23`**, **`0` failed**. Group commit trades **lower fairness** (`0.69–0.75` vs `0.87`) for **>130× lower median latency** and **0 failures**. On Linux Docker lab (`e3_nagle_demo.py`), `TCP_NODELAY=on` averaged **`0.453 ms`** vs `off` **`44.091 ms`** (**~97× slower**); `tcpdump` (`evidence/nagle_linux_nodelay_off.pcap`) captured **`+40.586 ms`** and **`+42.864 ms`** Linux delayed-ACK stalls after each 4-byte header. |
 | **E4** (`TIME_WAIT`, 5 seeds, real `HEARTBEAT` RPCs) | **Items 3 & 8** | 3,000 real `HEARTBEAT` → `ACK` RPCs × 5 seeds: `persistent` achieved **`1,540.0 ± 499.1 req/s`** (`p95 = 59.4 ± 22.0 ms`, `TIME_WAIT` delta = **`57.4 ± 21.7`**) vs `short_lived` **`714.3 ± 309.8 req/s`** (~2.2× slower, `p95 = 321.7 ± 131.6 ms` — **5.4× worse**, `TIME_WAIT` delta = **`3,097.2 ± 4.2`** — **54× more**). Empirical check with `net.ipv4.tcp_fin_timeout=5`: `30/30` sockets stayed in `TIME_WAIT` at `t=11 s`. |
-| **E5** (Failures & Recovery, 5 seeds) | Durability & `RESUME` | 5% disconnects + mid-exam server crash/restart: **0 lost answers, 0 duplicated answers** across all 5 seeds; `kill -9` test loses zero acknowledged answers. |
+| **E5** (Failures & Recovery — **V3 & V1**, 5 seeds each) | Durability & `RESUME` | 5% disconnects + hard `kill -9` crash/restart (200 clients × 20 answers × 5 seeds = 20,000 saves per server): **V3 (`server_async.py`)** recovered `200/200` on every seed with **`0` lost, `0` duplicated**, recovery `p50 = 4.40 s`, `p95 = 4.88 s`, `max = 5.12 s` (`evidence/e5_v3_seed1..5.json`); **V1 (`server_threaded.py`)** likewise had **`0` lost, `0` duplicated** (`p50 = 4.01 s`, `p95 = 4.30 s`). |
 | **E6** (Heterogeneous & Server-Side Dead-Peer) | **Item 4** | Across `campus` (`59.5 ms`), `broadband` (`56.4 ms`), and `mobile` (`89.9 ms`), cross-group Jain fairness = **0.955**. Real server-side dead-peer detection (`iptables DROP` on client + 1 Hz `ss -tn state established` on `exam_server`): idle/heartbeat `--read-timeout 5` detected silent peer in **`5.54 ± 0.16 s`** (`[5.47, 5.54, 5.60] s`), while Linux kernel `SO_KEEPALIVE` (`--read-timeout 300 --user-timeout-ms 0 --keepidle 60 --keepintvl 10 --keepcnt 3`) detected it in **`92.59 s`** (matching the `60 + 10×3 = 90 s` formula). |
 | **E7** (Security, 5 seeds) | Hardening & NAT | `preflight_isolation.sh` PASS. Slow-client attack: **`200/200` (100%) evicted** at **`10,058.2 ± 54.5 ms`** (`pre_login_timeout_s=10 s`). Isolated `hping3` SYN burst (1,000 probes): legitimate NAT clients (`exam_client_lab_1`) completed 20/20 connects in `18.99 ms` with `0` listen drops. 100 NAT-ed students (`10.10.40.2`) experienced **0 blocks**. |
 | **E8** (TCP Tuning) | **Items 6 & 7** | ~267 KB paper download: `fast_default_buf` (`131 KB`) **`58.21 ms`** (`36.7 Mbps`) vs `slow_small_buf` (`SO_RCVBUF=16 KB`, 15 ms pacing) **`1,056.18 ms`** (`2.0 Mbps`, **18.1× slower**; `ss -ti` showed `Recv-Q = 31,232` / `32,768` = 95% full, `rcv_ssthresh = 28,928`). Under `mobile` 2% loss: **`249.13 ms`** (`ss -ti`: `cubic`, `cwnd:10`, `rtt:85.65/33.41 ms`, `rto:288`, `delivery_rate 179kbps`). |
@@ -106,6 +140,12 @@ An online university exam with $N = 2{,}000$ concurrent students exhibits sharp,
 | Short-lived HTTP-style connections | High (`TIME_WAIT` churn) | Zero loss | Severe NAT port exhaustion | High handshake overhead |
 
 **Recommendation:** Deploy **V3 (`server_async.py`)** with **SQLite-WAL group commit** (`10 ms` / `100` batch), **`TCP_NODELAY=1`**, **`backlog=1024..4096`**, **persistent connections with application heartbeats + `SO_KEEPALIVE`**, and **layered NAT-aware `limits.py`**.
+
+#### Stakeholder-Specific Recommendations
+- **Campus NAT Lab Students:** Keep loose pre-login per-IP caps (`300`) and release the IP slot immediately after `LOGIN` (Fix 4) so 300+ authenticated students behind `10.10.40.2` are never blocked.
+- **Mobile Students:** Keep persistent connections with `RESUME` + exponential backoff with jitter, and rely on application heartbeats (`5 s`) rather than waiting `90 s` on kernel `SO_KEEPALIVE`.
+- **Exam Administrators:** Mandate SQLite-WAL (`synchronous=FULL`) group commit (`0` lost / `0` duplicate answers, `0` failed submits vs `160` failed in `per_save`), check `store.is_submitted` on `SAVE`, and persist session deadlines on disk (`exam.db.sessions`).
+- **Security & Operations:** Run `server_async.py --students data/students.csv` (check credentials *before* per-student login throttling to prevent lockout), enable `tcp_syncookies=1`, and keep `pre_login_timeout_s=10 s` to evict hold-open attackers cleanly.
 
 ---
 

@@ -1,0 +1,36 @@
+{
+  "seed": 2,
+  "config": {
+    "experiment": "E5_failures",
+    "label": "v3_async",
+    "server_cmd": "{python} server_async.py --host 127.0.0.1 --port {port} --db {db} --max-per-ip 3000 --session-rate 100 --session-burst 100",
+    "n_clients": 200,
+    "answers_per_client": 20,
+    "think_s": [
+      0.2,
+      1.0
+    ],
+    "disconnect_fraction": 0.05,
+    "crash_at_s": 5,
+    "outage_s": 3,
+    "backoff_base_s": 0.2,
+    "backoff_cap_s": 5,
+    "seed": 1
+  },
+  "n_clients": 200,
+  "answers_per_client": 20,
+  "dropped_clients": 10,
+  "server_crashed": true,
+  "outage_s": 4.189,
+  "completed": 200,
+  "lost_answers": 0,
+  "duplicated_answers": 0,
+  "reconnect_attempts": 200,
+  "clients_recovered_after_crash": 200,
+  "recovery_s": {
+    "p50": 4.4416651999999885,
+    "p95": 5.05473400000119,
+    "max": 5.123954200000298
+  },
+  "pass": true
+}

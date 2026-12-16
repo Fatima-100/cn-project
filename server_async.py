@@ -538,6 +538,13 @@ async def run_server(
         await stop_event.wait()
     finally:
         await server.stop()
+        for resource in (server.store, server.session_mgr, server.metrics):
+            close_fn = getattr(resource, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
 
 
 def _parse_args() -> ServerConfig:
