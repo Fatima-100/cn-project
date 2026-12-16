@@ -1,0 +1,10 @@
+{
+  "attack_type": "slow_client",
+  "target": "10.10.40.10:9000",
+  "attempted": 200,
+  "opened": 200,
+  "evicted_by_server": 200,
+  "connect_failed": 0,
+  "mean_evict_ms": 10134.88,
+  "seed": 1
+}

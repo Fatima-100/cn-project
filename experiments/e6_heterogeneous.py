@@ -90,28 +90,105 @@ async def measure_group(
     }
 
 
-async def measure_heartbeat_detection(
-    host: str,
-    port: int,
-    read_timeout_s: float = 2.0,
+def measure_server_dead_peer(
+    server_container: str,
+    client_container: str,
+    server_ip: str = "10.10.40.10",
+    port: int = 9000,
+    max_wait_s: int = 120,
 ) -> dict[str, Any]:
-    """Measure how fast an application heartbeat/idle timeout detects a silent peer."""
-    t0 = time.perf_counter()
-    reader, writer = await asyncio.open_connection(host, port)
+    """Fix 8: Real server-side dead-peer detection measurement.
+
+    1. Opens a logged-in connection from `client_container` to `server_ip:port`.
+    2. Silently blackholes client traffic (`iptables -A OUTPUT -p tcp --dport <port> -j DROP`)
+       without sending FIN/RST.
+    3. Polls `ss -tn` on `server_container` every 1 s until the client's socket disappears.
+    """
+    import subprocess
+
+    # Start a persistent logged-in client inside client_container
+    holder = subprocess.Popen(
+        [
+            "docker",
+            "exec",
+            client_container,
+            "python3",
+            "-c",
+            (
+                "import socket, time, protocol; "
+                f"s = socket.create_connection(({server_ip!r}, {port}), timeout=5); "
+                "s.sendall(protocol.encode('LOGIN', "
+                "{'student_id': 'deadpeer', 'credential': 'pw'})); "
+                "s.recv(4096); print('LOGGED_IN', s.getsockname()[1], flush=True); "
+                f"time.sleep({max_wait_s + 10})"
+            ),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert holder.stdout is not None
+    line = holder.stdout.readline().strip()
+    if not line.startswith("LOGGED_IN "):
+        holder.kill()
+        raise RuntimeError(f"Dead-peer client failed to log in: {line!r}")
+    src_port = line.split()[1]
+
+    # Cut off client silently without closing the socket
+    t_cut = time.monotonic()
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            client_container,
+            "iptables",
+            "-A",
+            "OUTPUT",
+            "-p",
+            "tcp",
+            "--dport",
+            str(port),
+            "-j",
+            "DROP",
+        ],
+        check=True,
+    )
+    detected_s: float | None = None
     try:
-        await asyncio.wait_for(reader.read(1024), timeout=read_timeout_s)
-    except TimeoutError:
-        pass
-    detected_s = round(time.perf_counter() - t0, 3)
-    writer.close()
-    try:
-        await writer.wait_closed()
-    except OSError:
-        pass
+        for _ in range(max_wait_s):
+            out = subprocess.check_output(
+                ["docker", "exec", server_container, "ss", "-tn", f"sport = :{port}"],
+                text=True,
+            )
+            if f":{src_port}" not in out:
+                detected_s = round(time.monotonic() - t_cut, 2)
+                break
+            time.sleep(1.0)
+    finally:
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                client_container,
+                "iptables",
+                "-D",
+                "OUTPUT",
+                "-p",
+                "tcp",
+                "--dport",
+                str(port),
+                "-j",
+                "DROP",
+            ],
+            check=False,
+        )
+        holder.kill()
+        holder.wait()
+
     return {
-        "heartbeat_timeout_s": read_timeout_s,
-        "measured_detection_s": detected_s,
-        "kernel_keepalive_predicted_s": 60 + 10 * 3,
+        "client_src_port": int(src_port),
+        "server_detected_s": detected_s,
+        "max_wait_s": max_wait_s,
+        "kernel_keepalive_formula_s": 60 + 10 * 3,
     }
 
 
@@ -122,13 +199,26 @@ def main() -> None:
     p.add_argument("--group", default="campus")
     p.add_argument("--clients", type=int, default=20)
     p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--dead-peer-docker", action="store_true", help="Run server-side dead-peer test")
+    p.add_argument("--server-container", default="exam_server")
+    p.add_argument("--client-container", default="exam_client_hostel")
+    p.add_argument("--max-wait-s", type=int, default=120)
     p.add_argument("--out", default=None)
     a = p.parse_args()
 
-    res = asyncio.run(measure_group(a.host, a.port, a.group, a.clients))
-    res["dead_peer"] = asyncio.run(measure_heartbeat_detection(a.host, a.port, read_timeout_s=2.0))
-    res["seed"] = a.seed
-    out_dir = Path(a.out) if a.out else Path("results") / "E6_heterogeneous" / a.group / str(a.seed)
+    if a.dead_peer_docker:
+        res = measure_server_dead_peer(
+            a.server_container, a.client_container, a.host, a.port, a.max_wait_s
+        )
+        res["seed"] = a.seed
+        default_dir = Path("results") / "E6_heterogeneous" / "dead_peer" / str(a.seed)
+        out_dir = Path(a.out) if a.out else default_dir
+    else:
+        res = asyncio.run(measure_group(a.host, a.port, a.group, a.clients))
+        res["seed"] = a.seed
+        default_dir = Path("results") / "E6_heterogeneous" / a.group / str(a.seed)
+        out_dir = Path(a.out) if a.out else default_dir
+
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "summary.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
     print(json.dumps(res, indent=2))

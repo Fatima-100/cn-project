@@ -1,0 +1,12 @@
+{
+  "requested_rcvbuf": 16384,
+  "actual_rcvbuf": 32768,
+  "slow_delay_ms": 15.0,
+  "chunks_received": 13,
+  "bytes_received": 267340,
+  "download_ms": 1056.18,
+  "throughput_kbps": 2025.0,
+  "ss_ti_sample": "State Recv-Q Send-Q Local Address:Port  Peer Address:Port\nESTAB 31232  0        10.10.20.11:57418  10.10.40.10:9000\n\t cubic wscale:9,9 rto:204 rtt:0.189/0.188 ato:80 mss:1448 pmtu:1500 rcvmss:1448 advmss:1448 cwnd:10 bytes_sent:139 bytes_acked:140 bytes_received:184610 segs_out:15 segs_in:141 data_segs_out:2 data_segs_in:139 send 613Mbps lastsnd:124 lastrcv:76 lastack:52 pacing_rate 1.22Gbps delivery_rate 196Mbps delivered:3 app_limited busy:4ms rcv_rtt:0.82 rcv_space:73108 rcv_ssthresh:28928 minrtt:0.059 snd_wnd:65536\n",
+  "label": "slow_small_buf",
+  "seed": 1
+}

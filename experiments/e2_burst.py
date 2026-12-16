@@ -141,6 +141,9 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--n-clients", type=int, default=None)
     parser.add_argument("--arrival-s", type=float, default=None)
+    parser.add_argument(
+        "--backlog", type=int, default=None, help="Server backlog used for this run"
+    )
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
 
@@ -148,6 +151,7 @@ def main() -> None:
     seed = args.seed if args.seed is not None else int(cfg.get("seed", 1))
     n_clients = args.n_clients if args.n_clients is not None else int(cfg.get("n_clients", 2000))
     arrival_s = args.arrival_s if args.arrival_s is not None else float(cfg.get("arrival_s", 10.0))
+    backlog = args.backlog if args.backlog is not None else cfg.get("backlog")
 
     exp_name = cfg.get("experiment", "E2_burst")
     cfg_name = Path(args.config).stem
@@ -163,7 +167,7 @@ def main() -> None:
             "seed": seed,
             "n_clients": n_clients,
             "arrival_s": arrival_s,
-            "backlog": cfg.get("backlog"),
+            "backlog": backlog,
         },
     )
     print(f"[E2] Completed {n_clients} connects over {arrival_s}s -> {out_dir}")
