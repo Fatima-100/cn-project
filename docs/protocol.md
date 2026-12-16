@@ -36,7 +36,7 @@ Owner: Member B (Task B1). Implemented in `protocol.py` (B2), `session.py` (B3),
 
 | Type | Fields | Meaning |
 | --- | --- | --- |
-| `LOGIN_OK` | `session` (string, 128-bit token as 32 hex chars), `remaining` (number, seconds) | Login accepted |
+| `LOGIN_OK` | `session` (string, 128-bit token as 32 hex chars), `remaining` (number, seconds), `last_seq` (int, highest persisted seq so a new device continues safely) | Login accepted |
 | `PAPER_CHUNK` | `i` (int, 0-based index), `n` (int, total chunks), `data` (base64 string) | One piece of the paper |
 | `ACK` | `seq` (int, echoed; absent for HEARTBEAT), `remaining` (number, seconds), `final` (bool, only on SUBMIT) | Request done. For SAVE and SUBMIT it is sent **only after the answer is durably committed** |
 | `RESUME_OK` | `held` (list of `[qid, seq]`), `remaining` (number, seconds) | Answers the server holds for this session |

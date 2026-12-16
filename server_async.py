@@ -24,6 +24,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Any
 
+import auth
 import protocol as protocol_mod
 from limits import AdmissionController, Decision, LimitsConfig
 
@@ -46,6 +47,11 @@ class ServerConfig:
     read_chunk_size: int = 4096
     paper_bytes: bytes = b"EXAM QUESTION PAPER\n" * 10_000  # ~200 KB default
     paper_chunk_size: int = protocol_mod.PAPER_CHUNK_SIZE
+    students: dict[str, str] | None = None
+    db_path: str = "exam.db"
+    max_per_ip_connections: int = 300
+    session_rate_per_sec: float = 5.0
+    session_burst: float = 20.0
 
 
 class _NullMetrics:
@@ -225,6 +231,7 @@ class ExamAsyncServer:
 
         decoder = self.protocol.FrameDecoder()
         bound_session: str | None = None
+        ip_counted = True
         login_deadline = time.monotonic() + self.limits.pre_login_timeout_s
 
         try:
@@ -282,6 +289,9 @@ class ExamAsyncServer:
                         bound_session=bound_session,
                         writer=writer,
                     )
+                    if bound_session is not None and ip_counted:
+                        self.limits.release_ip_slot(peer_ip)
+                        ip_counted = False
                     self.metrics.observe("request_latency_ms", (time.monotonic() - t0) * 1000.0)
                     if not keep_open:
                         return
@@ -289,7 +299,9 @@ class ExamAsyncServer:
             pass
         finally:
             self._connections.pop(conn_id, None)
-            self.limits.release_connection(peer_ip, session=bound_session, conn_id=conn_id)
+            self.limits.release_connection(
+                peer_ip, session=bound_session, conn_id=conn_id, ip_counted=ip_counted
+            )
             self.metrics.gauge("active_connections", self.limits.active_connections)
             writer.close()
             try:
@@ -331,13 +343,24 @@ class ExamAsyncServer:
                 await self._send(writer, "BUSY", {"retry_after_ms": decision.retry_after_ms})
                 return bound_session, True
 
+            if not auth.credential_ok(self.config.students, student_id, msg.get("credential")):
+                await self._send(
+                    writer, "ERR", {"code": "BAD_CREDENTIALS", "text": "Wrong ID or password"}
+                )
+                return bound_session, True
+
             sess = self.session_mgr.create(student_id)
             token = sess.token if hasattr(sess, "token") else str(sess)
             old_conn = self.limits.bind_session_connection(token, conn_id)
             self._close_stale_connection(old_conn)
 
             remaining = self.session_mgr.remaining(token)
-            await self._send(writer, "LOGIN_OK", {"session": token, "remaining": remaining})
+            last_seq = max((q for _, q in self.store.held(token)), default=0)
+            await self._send(
+                writer,
+                "LOGIN_OK",
+                {"session": token, "remaining": remaining, "last_seq": last_seq},
+            )
             return token, True
 
         if msg_type == "RESUME":
@@ -392,6 +415,18 @@ class ExamAsyncServer:
             return bound_session, True
 
         if msg_type == "SAVE":
+            sess = self.session_mgr.lookup(token)
+            if getattr(sess, "state", None) == "SUBMITTED":
+                await self._send(
+                    writer,
+                    "ERR",
+                    {"code": "ALREADY_SUBMITTED", "text": "Exam already submitted"},
+                )
+                return bound_session, True
+            if self.session_mgr.remaining(token) <= 0:
+                await self._send(writer, "ERR", {"code": "TIME_UP", "text": "Exam time is over"})
+                return bound_session, True
+
             seq = int(msg["seq"])
             qid = str(msg["qid"])
             answer = str(msg.get("answer", ""))
@@ -411,6 +446,7 @@ class ExamAsyncServer:
             seq = int(msg["seq"])
             fut = self.store.mark_submitted(token, seq)
             await self._await_store_future(fut)
+            await asyncio.to_thread(self.session_mgr.mark_submitted, token)
             remaining = self.session_mgr.remaining(token)
             await self._send(
                 writer,
@@ -444,9 +480,17 @@ async def run_server(
         metrics_inst = _NullMetrics()
 
     server = ExamAsyncServer(
-        session_mgr=session_mod.SessionManager(),
-        store=store_mod.AnswerStore("exam.db"),
+        session_mgr=session_mod.SessionManager(db_path=cfg.db_path + ".sessions"),
+        store=store_mod.AnswerStore(cfg.db_path),
         protocol=protocol_mod,
+        limits=AdmissionController(
+            LimitsConfig(
+                pre_login_timeout_s=cfg.pre_login_timeout_s,
+                max_per_ip_connections=cfg.max_per_ip_connections,
+                session_rate_per_sec=cfg.session_rate_per_sec,
+                session_burst=cfg.session_burst,
+            )
+        ),
         metrics=metrics_inst,
         config=cfg,
     )
@@ -477,6 +521,11 @@ def _parse_args() -> ServerConfig:
     parser.add_argument("--keepcnt", type=int, default=3)
     parser.add_argument("--user-timeout-ms", type=int, default=30_000)
     parser.add_argument("--read-timeout", type=float, default=90.0)
+    parser.add_argument("--db", default="exam.db", help="answers DB (sessions: <db>.sessions)")
+    parser.add_argument("--students", default=None, help="CSV of student_id,credential")
+    parser.add_argument("--max-per-ip", type=int, default=300)
+    parser.add_argument("--session-rate", type=float, default=5.0)
+    parser.add_argument("--session-burst", type=float, default=20.0)
     args = parser.parse_args()
     return ServerConfig(
         host=args.host,
@@ -488,6 +537,11 @@ def _parse_args() -> ServerConfig:
         keepcnt=args.keepcnt,
         tcp_user_timeout_ms=args.user_timeout_ms,
         read_timeout_s=args.read_timeout,
+        db_path=args.db,
+        students=auth.load_students(args.students) if args.students else None,
+        max_per_ip_connections=args.max_per_ip,
+        session_rate_per_sec=args.session_rate,
+        session_burst=args.session_burst,
     )
 
 

@@ -19,6 +19,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+import auth
 import protocol
 import session as session_mod
 import store as store_mod
@@ -42,12 +43,14 @@ class ThreadedExamServer:
         read_timeout_s: float = 90.0,
         pre_login_timeout_s: float = 10.0,
         backlog: int = 1024,
+        students: dict[str, str] | None = None,
     ) -> None:
         self.host, self.port = host, port
         self.nodelay = nodelay
         self.read_timeout_s = read_timeout_s
         self.pre_login_timeout_s = pre_login_timeout_s
         self.backlog = backlog
+        self.students = students
         self.sessions = session_mod.SessionManager(db_path=db + ".sessions")
         self.store = store_mod.AnswerStore(db)
         self._paper_wire = b"".join(
@@ -130,11 +133,18 @@ class ThreadedExamServer:
             if not student_id:
                 self._error(conn, "BAD_REQUEST", "Missing student_id")
                 return False
+            if not auth.credential_ok(self.students, student_id, msg.get("credential")):
+                self._error(conn, "BAD_CREDENTIALS", "Wrong ID or password")
+                return False
             sess = self.sessions.create(student_id)  # same student -> same session
             self._send(
                 conn,
                 "LOGIN_OK",
-                {"session": sess.token, "remaining": self.sessions.remaining(sess.token)},
+                {
+                    "session": sess.token,
+                    "remaining": self.sessions.remaining(sess.token),
+                    "last_seq": max((q for _, q in self.store.held(sess.token)), default=0),
+                },
             )
             return True
 
@@ -167,6 +177,13 @@ class ThreadedExamServer:
         elif msg_type == "HEARTBEAT":
             self._send(conn, "ACK", {"remaining": self.sessions.remaining(token)})
         elif msg_type == "SAVE":
+            sess_obj = self.sessions.lookup(token)
+            if sess_obj is not None and sess_obj.state == "SUBMITTED":
+                self._error(conn, "ALREADY_SUBMITTED", "Exam already submitted")
+                return False
+            if self.sessions.remaining(token) <= 0:
+                self._error(conn, "TIME_UP", "Exam time is over")
+                return False
             try:
                 seq, qid = int(msg["seq"]), str(msg["qid"])
                 answer = str(msg.get("answer", ""))
@@ -213,6 +230,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--no-nodelay", action="store_true", help="Disable TCP_NODELAY")
     parser.add_argument("--read-timeout", type=float, default=90.0)
     parser.add_argument("--pre-login-timeout", type=float, default=10.0)
+    parser.add_argument("--students", default=None, help="CSV of student_id,credential")
     return parser.parse_args()
 
 
@@ -229,4 +247,5 @@ if __name__ == "__main__":
         nodelay=not args.no_nodelay,
         read_timeout_s=args.read_timeout,
         pre_login_timeout_s=args.pre_login_timeout,
+        students=auth.load_students(args.students) if args.students else None,
     )

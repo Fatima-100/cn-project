@@ -108,23 +108,30 @@ class AnswerStore:
 
     @staticmethod
     def _commit_batch(db: sqlite3.Connection, batch: list[Any]) -> None:
-        """Apply a batch in ONE transaction; complete the Futures only after COMMIT."""
+        """Apply a batch in ONE transaction; isolate per-item errors with SAVEPOINT."""
+        failed: dict[int, Exception] = {}  # position in batch -> that item's own error
         try:
             db.execute("BEGIN")
-            for kind, args, _future in batch:
-                if kind == _SAVE:
-                    # Insert, or update only when the new seq is HIGHER (idempotent retry).
-                    db.execute(
-                        "INSERT INTO answers (session, qid, seq, answer) VALUES (?, ?, ?, ?) "
-                        "ON CONFLICT (session, qid) DO UPDATE "
-                        "SET seq = excluded.seq, answer = excluded.answer "
-                        "WHERE excluded.seq > answers.seq",
-                        args,
-                    )
-                else:
-                    db.execute(
-                        "INSERT OR IGNORE INTO submissions (session, seq) VALUES (?, ?)", args
-                    )
+            for i, (kind, args, _future) in enumerate(batch):
+                db.execute("SAVEPOINT item")
+                try:
+                    if kind == _SAVE:
+                        # Insert, or update only when the new seq is HIGHER (idempotent retry).
+                        db.execute(
+                            "INSERT INTO answers (session, qid, seq, answer) VALUES (?, ?, ?, ?) "
+                            "ON CONFLICT (session, qid) DO UPDATE "
+                            "SET seq = excluded.seq, answer = excluded.answer "
+                            "WHERE excluded.seq > answers.seq",
+                            args,
+                        )
+                    else:
+                        db.execute(
+                            "INSERT OR IGNORE INTO submissions (session, seq) VALUES (?, ?)", args
+                        )
+                except Exception as exc:  # noqa: BLE001 - only this item fails
+                    db.execute("ROLLBACK TO item")
+                    failed[i] = exc
+                db.execute("RELEASE item")
             db.execute("COMMIT")
         except BaseException as exc:  # noqa: BLE001 - every waiting Future must learn of it
             try:
@@ -134,8 +141,11 @@ class AnswerStore:
             for _kind, _args, future in batch:
                 future.set_exception(exc)
             return
-        for _kind, _args, future in batch:
-            future.set_result(None)  # only now is the data durable
+        for i, (_kind, _args, future) in enumerate(batch):
+            if i in failed:
+                future.set_exception(failed[i])
+            else:
+                future.set_result(None)  # only now is the data durable
 
     # ---------------------------------------------------------------- public API
     def _enqueue(self, kind: str, args: tuple[Any, ...]) -> Future[None]:

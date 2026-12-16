@@ -252,6 +252,7 @@ async def run_client(
         inc("client_failed")
         return rec
     session = reply["session"]
+    seq = acked_up_to = int(reply.get("last_seq", 0))
     rec.login_ms = (time.monotonic() - t0) * 1000.0
 
     # ---- paper download (optionally as a slow reader) ----------------------------------

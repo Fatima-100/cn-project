@@ -20,6 +20,7 @@ dev = [
 
 [tool.setuptools]
 py-modules = [
+    "auth",
     "protocol",
     "session",
     "store",

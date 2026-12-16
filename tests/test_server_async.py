@@ -74,6 +74,9 @@ class _MockSessionManager:
     def resume(self, token: str, last_seq: int) -> dict[str, Any]:
         return {"token": token, "last_seq": last_seq}
 
+    def mark_submitted(self, token: str) -> None:
+        self._sessions[token].state = SessionState.SUBMITTED
+
     def remaining(self, token: str) -> float:
         sess = self._sessions[token]
         return max(0.0, round(sess.deadline_monotonic - time.monotonic(), 2))

@@ -125,19 +125,25 @@ class AdmissionController:
         self._per_ip_connections[ip] += 1
         return AdmitResult(Decision.ALLOW)
 
+    def release_ip_slot(self, ip: str) -> None:
+        """Stop counting one connection against the per-IP (pre-login) cap."""
+        if self._per_ip_connections[ip] > 1:
+            self._per_ip_connections[ip] -= 1
+        else:
+            self._per_ip_connections.pop(ip, None)
+
     def release_connection(
         self,
         ip: str,
         session: str | None = None,
         conn_id: int | None = None,
+        ip_counted: bool = True,
     ) -> None:
         """Decrement connection counters and unbind session if owned by conn_id."""
         if self._global_connections > 0:
             self._global_connections -= 1
-        if self._per_ip_connections[ip] > 1:
-            self._per_ip_connections[ip] -= 1
-        else:
-            self._per_ip_connections.pop(ip, None)
+        if ip_counted:
+            self.release_ip_slot(ip)
 
         if session is not None and conn_id is not None:
             if self._session_conn.get(session) == conn_id:
