@@ -1,0 +1,16 @@
+{
+  "built": true,
+  "full_archive": "output/cn-project-submission-RECOVERY-FIXED.zip",
+  "small_archive": "output/cn-project-code-and-report-RECOVERY-FIXED.zip",
+  "completed_selected_runs": 235,
+  "corrected_recovery_trials_passed": 10,
+  "code_tests_passed": 452,
+  "old_recovery_failures_preserved": 8,
+  "pdf_pages": 15,
+  "pdf_visual_review_required": false,
+  "other_measured_performance_failures_remain": true,
+  "full_archive_crc_verified": true,
+  "full_archive_sha256": "7190e5383018c2ecaa2a6bc18d6392adeb7374c3e5d76a29ee5db0d5463a469f",
+  "small_archive_imports_verified": true,
+  "team_identifiers_verified": true
+}

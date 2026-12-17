@@ -1,0 +1,31 @@
+{
+  "snapshot_root": "results/submission_recovery_fixed_20261218_021925",
+  "completed_runs": 235,
+  "required_runs": 235,
+  "complete": true,
+  "settings_represented": 47,
+  "source_identity": {
+    "git_sha": "e314ee0b3ca792ba11976485598697483ba3cb1d",
+    "worktree_dirty": true,
+    "source_sha256": "a7aa680b56d2b15fa22e7daf6416b8d91d9363231c397bb4521b5fb0c2b2f7dd",
+    "digest_scope": "python-and-runtime-config-v4-relative-pruning"
+  },
+  "report": {
+    "pdf": "C:\\Users\\dell\\Downloads\\cn project\\output\\pdf\\final_report.pdf",
+    "local_runs": 20,
+    "missing_lab_checks": 0,
+    "identity": {
+      "git_sha": "e314ee0b3ca792ba11976485598697483ba3cb1d",
+      "worktree_dirty": true,
+      "source_sha256": "a7aa680b56d2b15fa22e7daf6416b8d91d9363231c397bb4521b5fb0c2b2f7dd",
+      "digest_scope": "python-and-runtime-config-v4-relative-pruning"
+    }
+  },
+  "provenance": {
+    "non_E5_source": "50be3a38dc4e29333326eb8d8814c61c0a96cdd665513a861adf48c3d1eabe22",
+    "E5_source": "a7aa680b56d2b15fa22e7daf6416b8d91d9363231c397bb4521b5fb0c2b2f7dd",
+    "scope_proof": "evidence/recovery_change_scope.json",
+    "baseline_E5_excluded_from_corrected_CIs": true
+  },
+  "report_processor": "build_recovery_report.py"
+}

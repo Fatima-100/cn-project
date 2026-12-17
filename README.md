@@ -1,5 +1,7 @@
 # Scalable online-exam server
 
+For this deadline submission, read [SUBMIT_FIRST.md](SUBMIT_FIRST.md) first. The report names the sealed snapshot containing current-version measurements and states its actual coverage. `results/current` retains earlier baselines with their original source identities. Reproduce into a new root such as `results/reproduced` rather than overwriting supplied evidence.
+
 A course project by Fatima Sajid, Umm-e-Aimen and Manahil Amin, with AI-assisted contributions declared in [AI_USAGE.md](AI_USAGE.md). The teacher's separate core-authorship constraint must be addressed honestly with the instructor.
 
 ## Current implementation
@@ -19,6 +21,8 @@ python -m pytest -q
 ```
 
 See `evidence/verification.json` and the recorded test log for the verified count. Test success does not establish complete experiment coverage.
+
+The corrected recovery experiment keeps usable connections on BUSY, honors retry hints, and preserves operation backoff across RESUME. See [the fix explanation](docs/RECOVERY_FIX.md) and the final cohort record in `output/recovery_fixed_status.json`. Selected non-E5 measurements retain their original source identities; `evidence/recovery_change_scope.json` proves that the server and other experiment drivers are unchanged.
 
 ## Full isolated Linux experiment campaign
 

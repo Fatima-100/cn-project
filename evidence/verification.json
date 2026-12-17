@@ -1,14 +1,16 @@
 {
-  "tests": 448,
+  "identity": {
+    "git_sha": "e314ee0b3ca792ba11976485598697483ba3cb1d",
+    "worktree_dirty": true,
+    "source_sha256": "a7aa680b56d2b15fa22e7daf6416b8d91d9363231c397bb4521b5fb0c2b2f7dd",
+    "digest_scope": "python-and-runtime-config-v4-relative-pruning"
+  },
+  "tests": 452,
+  "passed": 452,
   "failures": 0,
   "errors": 0,
   "skipped": 0,
-  "passed": 448,
-  "junit": "results/verification/tests.xml",
-  "identity": {
-    "git_sha": "91b9e8d7153a203ddc762a3ba85771467771875c",
-    "worktree_dirty": true,
-    "source_sha256": "50be3a38dc4e29333326eb8d8814c61c0a96cdd665513a861adf48c3d1eabe22",
-    "digest_scope": "python-and-runtime-config-v4-relative-pruning"
-  }
+  "ruff_passed": true,
+  "junit": "results/verification_recovery_fix/tests.xml",
+  "scope": "Full code test suite after E5 recovery retry-policy correction"
 }

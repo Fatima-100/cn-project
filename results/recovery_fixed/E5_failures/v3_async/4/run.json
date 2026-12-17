@@ -1,0 +1,102 @@
+{
+  "schema_version": 2,
+  "run_id": "E5_failures/v3_async/4",
+  "experiment": "E5_failures",
+  "config_name": "v3_async",
+  "seed": 4,
+  "context": "linux_lab",
+  "status": "complete",
+  "identity": {
+    "git_sha": "e314ee0b3ca792ba11976485598697483ba3cb1d",
+    "worktree_dirty": true,
+    "source_sha256": "a7aa680b56d2b15fa22e7daf6416b8d91d9363231c397bb4521b5fb0c2b2f7dd",
+    "digest_scope": "python-and-runtime-config-v4-relative-pruning"
+  },
+  "runtime": {
+    "python": "3.13.3 (tags/v3.13.3:6280bb5, Apr  8 2025, 14:47:33) [MSC v.1943 64 bit (AMD64)]",
+    "os": "Windows-11-10.0.26300-SP0"
+  },
+  "runtime_role": "host orchestrator; target runtime is in environment.txt",
+  "settings": {
+    "n_clients": 2000,
+    "scope": "full",
+    "run_id": "E5_failures/v3_async/4",
+    "seed": 4,
+    "campaign_shuffle_seed": null,
+    "authentication": "disabled for synthetic IDs; tested separately"
+  },
+  "artifacts": [
+    {
+      "path": "capture/capture.pcap",
+      "sha256": "a20e75c295e4631fcfa820d1519fc665a389d14b104ad88e678b867deeb702ee"
+    },
+    {
+      "path": "capture/env_snapshot.txt",
+      "sha256": "c0db29ce106d5c57fc8f30c1ad0679117c03d46820762962fc8c65c8dc7680e7"
+    },
+    {
+      "path": "capture/nstat.log",
+      "sha256": "6bb815262fd17063d9ba3da3805a0e4c185798a0b49d07f28b8e140e6d786317"
+    },
+    {
+      "path": "capture/pidstat.log",
+      "sha256": "cab09bad1005aa9064f78509bd7f6a73e73d96f876a812484f5d2116f392b97d"
+    },
+    {
+      "path": "capture/socket_counts.csv",
+      "sha256": "6224a547c0ab0d504e9c0ca9871fa8cb7ad376ba5a765ac16a3aef5d2dd06f17"
+    },
+    {
+      "path": "capture/sockstat.log",
+      "sha256": "1db6aba89f81015cc53ade35901ea298da70471a2d5b777cd823cd87968b5dfe"
+    },
+    {
+      "path": "capture/ss_summary.log",
+      "sha256": "baa3797c6f7f353458b039815850226045d7d7b023656f46b2c7e58b3d8979f0"
+    },
+    {
+      "path": "capture/ss_ti.log",
+      "sha256": "56a37c1c52b47d66b355f5bdbefa8a9250d2c77f9bee0724fb317fa444bae461"
+    },
+    {
+      "path": "capture/tcpdump.log",
+      "sha256": "3f4422ea4a211b9342bf084de645806c8f47623d7ab233093edf65eea56c80cb"
+    },
+    {
+      "path": "client_checks.jsonl",
+      "sha256": "a51f4ec3e72d335354d7b5655f4c7faae1f02782af071dbf1b176263e5c4e7b3"
+    },
+    {
+      "path": "config.yaml",
+      "sha256": "916ef8a2d895775cca28f04062c084c28bc64f4f18b0ccab2da3b47b6b454ebb"
+    },
+    {
+      "path": "counters.txt",
+      "sha256": "de7f29621fa061d6ddf2f525b6545cb7ded4f6c8b655b35a9d505b734bed3f6b"
+    },
+    {
+      "path": "env.txt",
+      "sha256": "99bfcff63205125b371a390972ce1f9640851a0e7dc11598206b13e74a5c236b"
+    },
+    {
+      "path": "environment.txt",
+      "sha256": "aaba641ed8bc407ac708c80e7641f8bcbaeea044f64b2dae7b74854367124f34"
+    },
+    {
+      "path": "isolation.txt",
+      "sha256": "e04f6633b7011fbf8bd53af7acf31afa65db545a8b33b8f7d3d08578e90d83b4"
+    },
+    {
+      "path": "results.json",
+      "sha256": "856bc1fee8a5dcb9c0ba91b96bef10b9a6da1d1a138c6d00df7504b33cf23ba6"
+    },
+    {
+      "path": "settings.json",
+      "sha256": "f8d9b11cd79e927e6e335157c33dd32aa1f4042382cd803b67d392cdd7c33817"
+    },
+    {
+      "path": "summary.json",
+      "sha256": "856bc1fee8a5dcb9c0ba91b96bef10b9a6da1d1a138c6d00df7504b33cf23ba6"
+    }
+  ]
+}

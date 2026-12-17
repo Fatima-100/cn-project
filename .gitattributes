@@ -1,3 +1,15 @@
 * text=auto
 *.sh text eol=lf
 Makefile text eol=lf
+
+# Preserve document/archive bytes, including ASCII-encoded PDF cross-reference offsets.
+*.pdf binary
+*.zip binary
+*.png binary
+*.pcap binary
+*.pcapng binary
+
+# Keep captured verification artifacts verbatim, including kernel-output spacing.
+results/recovery_fixed/** -text -whitespace
+results/verification/** -text -whitespace
+results/verification_recovery_fix/** -text -whitespace

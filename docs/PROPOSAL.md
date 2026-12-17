@@ -1,6 +1,8 @@
 # Online-exam server: design and validation plan
 
-Prepared 17 December 2026 for Fatima Sajid, Umm-e-Aimen and Manahil Amin.
+Prepared 17 December 2026. Section B.
+
+Fatima Sajid (SP25-BSE-041); Umme Aiman (SP25-BSE-137); Minahil Amin (SP25-BSE-062).
 
 This is a current reconstruction of the design and validation plan. It is not evidence of a Week 1 submission, instructor feedback or work completed by a particular member. Existing contribution statements and AI declarations remain authoritative about their stated history; current remediation is declared in `AI_USAGE.md`.
 
@@ -63,6 +65,6 @@ Model 200 and 33.33 logins/s, separate SYN/accept queue residence, and compare s
 | Unsafe security experiment | No default route, mandatory preflight, fixed private target and bounded probes; preserve ethics undertaking. |
 | Attribution or viva gap | Declare AI/third-party code; obtain real team review and instructor guidance on the group-written-core rule. |
 
-Suggested review split: Fatima reviews topology, E2/E7 and isolation; Umm-e-Aimen reviews framing, sessions, durability and E3/E5; Manahil reviews generator, metrics, E1/E6/E8 and analysis. This is a proposed review allocation, not a claim that those reviews occurred. Each member should cross-review another component and record their real contribution.
+Suggested review split: Fatima reviews topology, E2/E7 and isolation; Umme Aiman reviews framing, sessions, durability and E3/E5; Minahil reviews generator, metrics, E1/E6/E8 and analysis. This is a proposed review allocation, not a claim that those reviews occurred. Each member should cross-review another component and record their real contribution.
 
 Deliver source/tests and reproduction commands, the complete raw experiment archive, generated tables/models, a 12–15-page report, original contribution/ethics records and a rehearsed 10-minute crash/recovery demo. Preserve any genuine earlier proposal receipt separately. The instructor assesses the final rubric and viva; this plan does not guarantee a mark.

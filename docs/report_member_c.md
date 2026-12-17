@@ -1,5 +1,7 @@
 # Report Draft Sections — Member C (Task C12)
 
+**Member:** Minahil Amin. **Roll number:** SP25-BSE-062. **Section:** B.
+
 *Sections 1, 5, 6 (E1 and integration), 7, 9 and 11 for the final report. Sections 2-4, 8 and 10 are in `report_member_a.md` and `report_member_b.md`. Numbers come from `results/` (E1, run by Member C), `docs/results_member_a.md`, `docs/results_member_b.md` and `docs/model.md`.*
 
 ---

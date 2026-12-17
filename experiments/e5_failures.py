@@ -47,6 +47,17 @@ DEFAULT_CONFIG = "experiments/configs/e5_failures.yaml"
 NET_ERRORS = (OSError, ConnectionError, TimeoutError, protocol.ProtocolError)
 
 
+class RecoveryRejected(RuntimeError):
+    """A terminal server error must fail the experiment, not loop until its deadline."""
+
+
+def retry_floor(reply: dict[str, Any]) -> float:
+    value = reply.get("retry_after_ms", 0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return value / 1000 if math.isfinite(value) and value > 0 else 0.0
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -123,6 +134,7 @@ class Student:
         self.timer_inconsistencies = 0
         self._smallest_remaining = None
         self.reconnects = 0
+        self.busy_responses = 0
         self.lost_seen = 0
         self.dup_seen = 0
         self.recovered_after: float | None = None
@@ -157,12 +169,18 @@ class Student:
         delay = base
         while True:
             link = None
+            floor = 0.0
             try:
                 link = await Link.open(self.port)
                 if self.token is None:
                     reply = await link.request(
                         "LOGIN", student_id=f"S{self.idx:04d}", credential="pw"
                     )
+                    if reply.get("type") == "ERR":
+                        raise RecoveryRejected(f"LOGIN rejected: {reply}")
+                    if reply.get("type") == "BUSY":
+                        self.busy_responses += 1
+                        floor = retry_floor(reply)
                     if reply["type"] != "LOGIN_OK":
                         raise ConnectionError(f"login failed: {reply}")
                     self.token = reply["session"]
@@ -170,6 +188,11 @@ class Student:
                     reply = await link.request(
                         "RESUME", session=self.token, last_seq=max(self.acked.values(), default=0)
                     )
+                    if reply.get("type") == "ERR":
+                        raise RecoveryRejected(f"RESUME rejected: {reply}")
+                    if reply.get("type") == "BUSY":
+                        self.busy_responses += 1
+                        floor = retry_floor(reply)
                     if reply["type"] != "RESUME_OK":
                         raise ConnectionError(f"resume failed: {reply}")
                     self._check_held(reply["held"])
@@ -178,12 +201,47 @@ class Student:
                         self.recovered_after = time.monotonic() - t_kill
                 self._observe_remaining(reply)
                 return link
+            except RecoveryRejected:
+                if link is not None:
+                    link.abort()
+                raise
             except NET_ERRORS:
                 if link is not None:
                     link.abort()
                 self.reconnects += 1
+                await asyncio.sleep(max(floor, self.rng.uniform(0, delay)))
+                delay = min(cap, delay * 2)
+
+    async def request_ack(
+        self, link: Link, crash: dict[str, Any], msg_type: str, seq: int, **fields: Any,
+    ) -> tuple[Link, dict[str, Any]]:
+        """Back off until the original operation succeeds, preserving its sequence.
+
+        BUSY is a valid response on a usable connection. Reconnecting on BUSY adds
+        RESUME traffic to an overloaded server. Likewise, a successful RESUME does
+        not reset backoff for a SAVE/SUBMIT which has still not been acknowledged.
+        """
+        delay = float(self.cfg["backoff_base_s"])
+        cap = float(self.cfg["backoff_cap_s"])
+        while True:
+            try:
+                reply = await link.request(msg_type, session=self.token, seq=seq, **fields)
+                if reply.get("type") == "BUSY":
+                    self.busy_responses += 1
+                    await asyncio.sleep(max(retry_floor(reply), self.rng.uniform(0, delay)))
+                    delay = min(cap, delay * 2)
+                    continue
+                if reply.get("type") == "ERR":
+                    link.abort()
+                    raise RecoveryRejected(f"{msg_type} rejected: {reply}")
+                if reply.get("type") != "ACK" or reply.get("seq") != seq:
+                    raise protocol.ProtocolError(f"Unexpected {msg_type} response: {reply}")
+                return link, reply
+            except NET_ERRORS:
+                link.abort()
                 await asyncio.sleep(self.rng.uniform(0, delay))
                 delay = min(cap, delay * 2)
+                link = await self.connect(crash)
 
     async def run(
         self, crash: dict[str, Any], drops_at: int | None,
@@ -212,30 +270,12 @@ class Student:
                     pass
                 link.abort()
                 link = await self.connect(crash)
-            while True:
-                try:
-                    ack = await link.request(
-                        "SAVE", session=self.token, seq=step, qid=qid, answer="A"
-                    )
-                    if ack["type"] != "ACK" or ack.get("seq") != step:
-                        raise ConnectionError(f"SAVE rejected: {ack}")
-                    self._observe_remaining(ack)
-                    self.acked[qid] = step
-                    break
-                except NET_ERRORS:
-                    link.abort()
-                    link = await self.connect(crash)  # retry the SAME seq: idempotent
-        while True:
-            try:
-                final = await link.request("SUBMIT", session=self.token, seq=k + 1)
-                if final.get("type") != "ACK" or final.get("seq") != k + 1:
-                    raise ConnectionError(f"SUBMIT rejected: {final}")
-                self._observe_remaining(final)
-                self.submitted = final.get("final") is True
-                break
-            except NET_ERRORS:
-                link.abort()
-                link = await self.connect(crash)
+            link, ack = await self.request_ack(link, crash, "SAVE", step, qid=qid, answer="A")
+            self._observe_remaining(ack)
+            self.acked[qid] = step
+        link, final = await self.request_ack(link, crash, "SUBMIT", k + 1)
+        self._observe_remaining(final)
+        self.submitted = final.get("final") is True
         link.abort()
 
     async def verify(self, crash: dict[str, Any]) -> dict[str, Any]:
@@ -300,6 +340,7 @@ async def run_e5(server: ServerProc, cfg: dict[str, Any], seed: int, crash_on: b
         "client_checks": [
             {"student_id": s.idx, "acked": s.acked, "submitted": s.submitted,
              "reconnects": s.reconnects, "recovery_s": s.recovered_after,
+             "busy_responses": s.busy_responses,
              "remaining_samples": s.remaining_samples,
              "timer_inconsistencies": s.timer_inconsistencies,
              "lost_seen": s.lost_seen, "duplicates_seen": s.dup_seen, **check}
@@ -316,6 +357,7 @@ async def run_e5(server: ServerProc, cfg: dict[str, Any], seed: int, crash_on: b
         "timer_inconsistencies": sum(s.timer_inconsistencies for s in students),
         "duplicated_answers": dup,
         "reconnect_attempts": sum(s.reconnects for s in students),
+        "busy_responses": sum(s.busy_responses for s in students),
         "clients_recovered_after_crash": len(rec),
         "recovery_s": {
             "p50": statistics.median(rec) if rec else 0.0,

@@ -1,0 +1,8 @@
+{
+  "n_clients": 2000,
+  "scope": "full",
+  "run_id": "E5_failures/v1_threaded/2",
+  "seed": 2,
+  "campaign_shuffle_seed": 20261218,
+  "authentication": "disabled for synthetic IDs; tested separately"
+}

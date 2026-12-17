@@ -1,0 +1,17 @@
+{
+  "archive": "cn-project-code-and-report-RECOVERY-FIXED.zip",
+  "archive_sha256": "4666f959de5e5735f334ad42f009b58102a764c5e6c57b0b44cf25285110485c",
+  "checks": [
+    "ZIP CRC",
+    "safe paths",
+    "module imports from extracted source",
+    "source identity without project .git"
+  ],
+  "passed": true,
+  "identity": {
+    "git_sha": "e314ee0b3ca792ba11976485598697483ba3cb1d",
+    "worktree_dirty": true,
+    "source_sha256": "a7aa680b56d2b15fa22e7daf6416b8d91d9363231c397bb4521b5fb0c2b2f7dd",
+    "digest_scope": "python-and-runtime-config-v4-relative-pruning"
+  }
+}

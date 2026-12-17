@@ -1,0 +1,15 @@
+{
+  "finished": true,
+  "passed": true,
+  "source_sha256": "a7aa680b56d2b15fa22e7daf6416b8d91d9363231c397bb4521b5fb0c2b2f7dd",
+  "runs": 10,
+  "seeds_per_server": 5,
+  "clients_per_run": 2000,
+  "total_client_completions": 20000,
+  "lost_answers": 0,
+  "duplicated_answers": 0,
+  "content_mismatches": 0,
+  "timer_inconsistencies": 0,
+  "validation_errors": [],
+  "baseline_timeouts_preserved": "results/final_confirmation/failed_attempts.json"
+}

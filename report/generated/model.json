@@ -1,34 +1,34 @@
 {
   "inputs": {
-    "benchmark": "data/fsync_bench.json",
-    "service_rate_per_s": 471.9875395289564,
-    "scope": "Historical Windows fsync benchmark; not assumed Linux capacity",
+    "benchmark": "results/current/model_inputs/actual_store/per_save/1..5.json",
+    "service_rate_per_s": 357.99107403426694,
+    "scope": "Five actual FULL/WAL writer calibrations; ordinary host activity uncontrolled",
     "captured_port_range": [
       32768,
       60999
     ],
-    "port_range_source": "results/E2_burst_10s/e2_burst_10s/1/evidence/env_snapshot.txt"
+    "port_range_source": "results/submission_recovery_fixed_20261218_021925/E2_burst/t10_b1024_somax128/1/environment.txt"
   },
   "steady_save": {
     "arrival_per_s": 66.66666666666667,
-    "service_per_s": 471.9875395289564,
-    "rho": 0.1412466666666667,
+    "service_per_s": 357.99107403426694,
+    "rho": 0.1862243823997839,
     "stable": true,
-    "mean_response_ms": 2.4671811074969145
+    "mean_response_ms": 3.4325994482782063
   },
   "deadline_submit": {
     "arrival_per_s": 400.0,
-    "service_per_s": 471.9875395289564,
-    "rho": 0.84748,
-    "stable": true,
-    "mean_response_ms": 13.891292945187523
+    "service_per_s": 357.99107403426694,
+    "rho": 1.1173462943987031,
+    "stable": false,
+    "mean_response_ms": null
   },
   "overlap_save_and_submit": {
     "arrival_per_s": 466.6666666666667,
-    "service_per_s": 471.9875395289564,
-    "rho": 0.9887266666666668,
-    "stable": true,
-    "mean_response_ms": 187.93908929627617
+    "service_per_s": 357.99107403426694,
+    "rho": 1.3035706767984871,
+    "stable": false,
+    "mean_response_ms": null
   },
   "syn_queue_mean_assuming_35ms": 7.000000000000001,
   "accept_queue_stall_limit_128_s": 0.64,
@@ -36,13 +36,512 @@
   "port_budget": 28232,
   "port_rate_limit_60s_no_reuse_per_tuple": 470.53333333333336,
   "e4_expected_timewait_including_login_connections": 3100,
-  "e4_measured_timewait_mean": 3097.2,
+  "e4_measured_timewait_mean": 3068.2,
   "initial_syn_loss_model": {
     "p": 0.02,
-    "first_rto_s": 1,
-    "expected_additional_delay_s": 0.020833333333333336,
-    "assumptions": "Independent SYN loss each attempt, unbounded doubling, p<0.5; not a measured combined SYN/SYN-ACK loss model"
+    "expected_additional_delay_s": 0.02040816333333331,
+    "tcp_syn_linear_timeouts": 4,
+    "tcp_syn_retries": 6,
+    "retry_intervals_s": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      4,
+      8,
+      16,
+      32
+    ],
+    "captured_retry_intervals_s": [
+      [
+        1.009,
+        1.024,
+        1.019,
+        1.024,
+        1.024,
+        2.016
+      ],
+      [
+        1.032,
+        1.024,
+        1.024,
+        1.024,
+        1.029,
+        2.011
+      ],
+      [
+        1.026,
+        1.024,
+        1.024,
+        1.024,
+        1.024,
+        2.016
+      ],
+      [
+        1.007,
+        1.024,
+        1.024,
+        1.024,
+        1.024,
+        2.016
+      ],
+      [
+        1.011,
+        1.024,
+        1.024,
+        1.024,
+        1.024,
+        2.016
+      ]
+    ],
+    "assumptions": "First retry intervals captured; later exponential intervals from kernel documentation. Independent SYN loss model, not a combined SYN/SYN-ACK loss estimate."
   },
   "keepalive_worst_case_approx_s": 90,
-  "request_occupancy_comparison": "NOT MEASURED: requires same-window mean latency and observed queue/in-flight samples; no median substitution"
+  "request_occupancy_comparison": {
+    "scope": "Finite-window flow conservation using independently integrated gauge; not an independent validation of an M/M/1 latency prediction",
+    "measurements": [
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n100/1/server_metrics/metrics.jsonl",
+        "window_s": 32.440861635001056,
+        "requests": 1049,
+        "arrival_per_s": 32.335762588630324,
+        "mean_response_ms": 23.26826343471252,
+        "predicted_L": 0.7523970422745719,
+        "observed_L": 0.7512401409127154,
+        "absolute_error": 0.0011569013618565327,
+        "disk_only_mm1_response_ms": 3.0707314293780072
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n100/2/server_metrics/metrics.jsonl",
+        "window_s": 33.878845151999485,
+        "requests": 1064,
+        "arrival_per_s": 31.406029196871962,
+        "mean_response_ms": 69.05067758269692,
+        "predicted_L": 2.168607596225972,
+        "observed_L": 2.1677801822201013,
+        "absolute_error": 0.0008274140058706081,
+        "disk_only_mm1_response_ms": 3.0619895669071275
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n100/3/server_metrics/metrics.jsonl",
+        "window_s": 31.550408065999363,
+        "requests": 1062,
+        "arrival_per_s": 33.66042042240575,
+        "mean_response_ms": 16.34928758755712,
+        "predicted_L": 0.5503238938039925,
+        "observed_L": 0.5493693794623992,
+        "absolute_error": 0.0009545143415933266,
+        "disk_only_mm1_response_ms": 3.083273162322603
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n100/4/server_metrics/metrics.jsonl",
+        "window_s": 31.925302531999478,
+        "requests": 1039,
+        "arrival_per_s": 32.544719003323024,
+        "mean_response_ms": 54.17699513763636,
+        "predicted_L": 1.7631750831987731,
+        "observed_L": 1.7623391279560892,
+        "absolute_error": 0.0008359552426839834,
+        "disk_only_mm1_response_ms": 3.0727030262942066
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n100/5/server_metrics/metrics.jsonl",
+        "window_s": 31.377210169001046,
+        "requests": 1048,
+        "arrival_per_s": 33.400037618238166,
+        "mean_response_ms": 17.74653283011142,
+        "predicted_L": 0.59273486411902,
+        "observed_L": 0.5920489414117139,
+        "absolute_error": 0.0006859227073060525,
+        "disk_only_mm1_response_ms": 3.0807997997772762
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n1000/1/server_metrics/metrics.jsonl",
+        "window_s": 45.425844074,
+        "requests": 8501,
+        "arrival_per_s": 187.14016598462382,
+        "mean_response_ms": 1371.4209362616186,
+        "predicted_L": 256.6479416467875,
+        "observed_L": 296.0403680982138,
+        "absolute_error": 39.392426451426275,
+        "disk_only_mm1_response_ms": 5.853056395283752
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n1000/2/server_metrics/metrics.jsonl",
+        "window_s": 52.55955141400045,
+        "requests": 7902,
+        "arrival_per_s": 150.34374889841848,
+        "mean_response_ms": 2506.326982075043,
+        "predicted_L": 376.8105944504212,
+        "observed_L": 419.67715920391953,
+        "absolute_error": 42.866564753498324,
+        "disk_only_mm1_response_ms": 4.815857846210025
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n1000/3/server_metrics/metrics.jsonl",
+        "window_s": 41.82592935300272,
+        "requests": 8669,
+        "arrival_per_s": 207.26377474688783,
+        "mean_response_ms": 1159.805178818893,
+        "predicted_L": 240.385599332993,
+        "observed_L": 267.7008129829924,
+        "absolute_error": 27.31521364999938,
+        "disk_only_mm1_response_ms": 6.63449822777879
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n1000/4/server_metrics/metrics.jsonl",
+        "window_s": 43.20922618300028,
+        "requests": 8847,
+        "arrival_per_s": 204.74793884368745,
+        "mean_response_ms": 1418.2399093218937,
+        "predicted_L": 290.3816982195159,
+        "observed_L": 297.7374704183851,
+        "absolute_error": 7.355772198869204,
+        "disk_only_mm1_response_ms": 6.525577793461082
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n1000/5/server_metrics/metrics.jsonl",
+        "window_s": 43.254939883998304,
+        "requests": 8607,
+        "arrival_per_s": 198.98305310520306,
+        "mean_response_ms": 1275.5856751991125,
+        "predicted_L": 253.8199321483813,
+        "observed_L": 280.52114978582,
+        "absolute_error": 26.701217637438702,
+        "disk_only_mm1_response_ms": 6.288990921068796
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n2000/1/server_metrics/metrics.jsonl",
+        "window_s": 41.60459855200003,
+        "requests": 6189,
+        "arrival_per_s": 148.75759448236477,
+        "mean_response_ms": 4390.261697731945,
+        "predicted_L": 653.0847693026669,
+        "observed_L": 861.8960545868792,
+        "absolute_error": 208.81128528421232,
+        "disk_only_mm1_response_ms": 4.779349854247113
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n2000/2/server_metrics/metrics.jsonl",
+        "window_s": 48.36404514999958,
+        "requests": 5589,
+        "arrival_per_s": 115.56105331276345,
+        "mean_response_ms": 7638.75755975631,
+        "predicted_L": 882.7428696062738,
+        "observed_L": 1142.4275348241326,
+        "absolute_error": 259.6846652178589,
+        "disk_only_mm1_response_ms": 4.124901681004147
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n2000/3/server_metrics/metrics.jsonl",
+        "window_s": 46.64244838000013,
+        "requests": 7787,
+        "arrival_per_s": 166.9509271159744,
+        "mean_response_ms": 4502.675866725948,
+        "predicted_L": 751.7259104526206,
+        "observed_L": 908.0772273087633,
+        "absolute_error": 156.35131685614272,
+        "disk_only_mm1_response_ms": 5.234501837080861
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n2000/4/server_metrics/metrics.jsonl",
+        "window_s": 42.66883109199989,
+        "requests": 8717,
+        "arrival_per_s": 204.29432391070063,
+        "mean_response_ms": 2692.0176048432777,
+        "predicted_L": 549.9639165371611,
+        "observed_L": 614.2171134335756,
+        "absolute_error": 64.25319689641447,
+        "disk_only_mm1_response_ms": 6.506318443272471
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n2000/5/server_metrics/metrics.jsonl",
+        "window_s": 45.27956261399959,
+        "requests": 7242,
+        "arrival_per_s": 159.9397074953394,
+        "mean_response_ms": 3762.014862910118,
+        "predicted_L": 601.6955567669637,
+        "observed_L": 624.2407267635963,
+        "absolute_error": 22.54516999663258,
+        "disk_only_mm1_response_ms": 5.049195153134413
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n500/1/server_metrics/metrics.jsonl",
+        "window_s": 32.272081968000066,
+        "requests": 5239,
+        "arrival_per_s": 162.3384572831347,
+        "mean_response_ms": 44.81037937392555,
+        "predicted_L": 7.274447857835073,
+        "observed_L": 7.271059842146787,
+        "absolute_error": 0.003388015688285506,
+        "disk_only_mm1_response_ms": 5.111099542675618
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n500/2/server_metrics/metrics.jsonl",
+        "window_s": 36.96419137299927,
+        "requests": 4837,
+        "arrival_per_s": 130.85637262264632,
+        "mean_response_ms": 644.8689162706327,
+        "predicted_L": 84.38520720027202,
+        "observed_L": 84.3822275532978,
+        "absolute_error": 0.0029796469742251475,
+        "disk_only_mm1_response_ms": 4.402673804509372
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n500/3/server_metrics/metrics.jsonl",
+        "window_s": 33.31816183299816,
+        "requests": 5218,
+        "arrival_per_s": 156.61128084299406,
+        "mean_response_ms": 53.94754593888834,
+        "predicted_L": 8.448794267825566,
+        "observed_L": 8.445523695825168,
+        "absolute_error": 0.00327057200039782,
+        "disk_only_mm1_response_ms": 4.965741518317025
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n500/4/server_metrics/metrics.jsonl",
+        "window_s": 32.06557290800265,
+        "requests": 5216,
+        "arrival_per_s": 162.66667104202077,
+        "mean_response_ms": 46.00429044191523,
+        "predicted_L": 7.483364779836605,
+        "observed_L": 7.479698413220055,
+        "absolute_error": 0.0036663666165503983,
+        "disk_only_mm1_response_ms": 5.119687989215035
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E1_concurrency/v3_async_n500/5/server_metrics/metrics.jsonl",
+        "window_s": 31.98448167999959,
+        "requests": 5244,
+        "arrival_per_s": 163.95450932941512,
+        "mean_response_ms": 42.412076155214486,
+        "predicted_L": 6.953651135669977,
+        "observed_L": 6.949151051395689,
+        "absolute_error": 0.004500084274288163,
+        "disk_only_mm1_response_ms": 5.153667822974993
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_off_group/1/metrics/metrics.jsonl",
+        "window_s": 49.86334611500001,
+        "requests": 10000,
+        "arrival_per_s": 200.5481135769943,
+        "mean_response_ms": 6422.746280345091,
+        "predicted_L": 1288.069650506865,
+        "observed_L": 1288.0649363885016,
+        "absolute_error": 0.004714118363381203,
+        "disk_only_mm1_response_ms": 6.351506584325077
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_off_group/2/metrics/metrics.jsonl",
+        "window_s": 55.428655305000575,
+        "requests": 10471,
+        "arrival_per_s": 188.9095079500394,
+        "mean_response_ms": 7146.173966217347,
+        "predicted_L": 1349.9802076835003,
+        "observed_L": 1349.9758789037705,
+        "absolute_error": 0.0043287797298035,
+        "disk_only_mm1_response_ms": 5.9143052856622615
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_off_group/3/metrics/metrics.jsonl",
+        "window_s": 56.444427943999926,
+        "requests": 10348,
+        "arrival_per_s": 183.3307622546292,
+        "mean_response_ms": 7336.631565798146,
+        "predicted_L": 1345.0302573391477,
+        "observed_L": 1345.0260052551982,
+        "absolute_error": 0.0042520839494955,
+        "disk_only_mm1_response_ms": 5.725399146554038
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_off_group/4/metrics/metrics.jsonl",
+        "window_s": 59.53141640900003,
+        "requests": 10277,
+        "arrival_per_s": 172.6315384366751,
+        "mean_response_ms": 8076.071030836721,
+        "predicted_L": 1394.1845665772075,
+        "observed_L": 1394.180054226779,
+        "absolute_error": 0.004512350428512946,
+        "disk_only_mm1_response_ms": 5.3949207240730255
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_off_group/5/metrics/metrics.jsonl",
+        "window_s": 56.828833458999725,
+        "requests": 10292,
+        "arrival_per_s": 181.10524840221055,
+        "mean_response_ms": 7266.393881768538,
+        "predicted_L": 1315.9820689459941,
+        "observed_L": 1315.9777794851036,
+        "absolute_error": 0.004289460890504415,
+        "disk_only_mm1_response_ms": 5.653364233266035
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_off_per_save/1/metrics/metrics.jsonl",
+        "window_s": 79.4512534810001,
+        "requests": 16121,
+        "arrival_per_s": 202.90428777004962,
+        "mean_response_ms": 6579.056179710627,
+        "predicted_L": 1334.9187083433283,
+        "observed_L": 1334.9142484526333,
+        "absolute_error": 0.004459890694988644,
+        "disk_only_mm1_response_ms": 6.448002593182413
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_off_per_save/2/metrics/metrics.jsonl",
+        "window_s": 76.43569149099994,
+        "requests": 15706,
+        "arrival_per_s": 205.47992297354085,
+        "mean_response_ms": 6394.380532469399,
+        "predicted_L": 1313.9168192753214,
+        "observed_L": 1313.912358823342,
+        "absolute_error": 0.004460451979412028,
+        "disk_only_mm1_response_ms": 6.556897597617798
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_off_per_save/3/metrics/metrics.jsonl",
+        "window_s": 78.06143734699981,
+        "requests": 16283,
+        "arrival_per_s": 208.5921109499762,
+        "mean_response_ms": 6325.55970532602,
+        "predicted_L": 1319.4618518740638,
+        "observed_L": 1319.456913107152,
+        "absolute_error": 0.004938766911664061,
+        "disk_only_mm1_response_ms": 6.693486884750337
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_off_per_save/4/metrics/metrics.jsonl",
+        "window_s": 61.33458521500006,
+        "requests": 15668,
+        "arrival_per_s": 255.4513076933341,
+        "mean_response_ms": 4776.309337349622,
+        "predicted_L": 1220.114466173843,
+        "observed_L": 1220.1097896900967,
+        "absolute_error": 0.004676483746379745,
+        "disk_only_mm1_response_ms": 9.752314011279445
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_off_per_save/5/metrics/metrics.jsonl",
+        "window_s": 46.03861884199978,
+        "requests": 14591,
+        "arrival_per_s": 316.929577102974,
+        "mean_response_ms": 3423.454053547727,
+        "predicted_L": 1084.9938454223434,
+        "observed_L": 1084.9898518348145,
+        "absolute_error": 0.003993587528839271,
+        "disk_only_mm1_response_ms": 24.35371515250095
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_on_group/1/metrics/metrics.jsonl",
+        "window_s": 36.1578872049995,
+        "requests": 10139,
+        "arrival_per_s": 280.4090831556689,
+        "mean_response_ms": 3808.7381191888635,
+        "predicted_L": 1068.0047639817958,
+        "observed_L": 1068.0010925479248,
+        "absolute_error": 0.0036714338709771255,
+        "disk_only_mm1_response_ms": 12.889589306425782
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_on_group/2/metrics/metrics.jsonl",
+        "window_s": 54.22586301199999,
+        "requests": 10114,
+        "arrival_per_s": 186.51616476369972,
+        "mean_response_ms": 7023.355794331924,
+        "predicted_L": 1309.9693865296983,
+        "observed_L": 1309.9653738444863,
+        "absolute_error": 0.004012685212046563,
+        "disk_only_mm1_response_ms": 5.83175698563641
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_on_group/3/metrics/metrics.jsonl",
+        "window_s": 36.62334947199997,
+        "requests": 10082,
+        "arrival_per_s": 275.28885657244695,
+        "mean_response_ms": 3897.8196180154637,
+        "predicted_L": 1073.026305769129,
+        "observed_L": 1073.0222713941712,
+        "absolute_error": 0.004034374957882392,
+        "disk_only_mm1_response_ms": 12.091574212767105
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_on_group/4/metrics/metrics.jsonl",
+        "window_s": 53.08050824100019,
+        "requests": 10000,
+        "arrival_per_s": 188.39307179571895,
+        "mean_response_ms": 6886.1026068418105,
+        "predicted_L": 1297.2940228034367,
+        "observed_L": 1297.289766250184,
+        "absolute_error": 0.004256553252844242,
+        "disk_only_mm1_response_ms": 5.896295869060123
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_on_group/5/metrics/metrics.jsonl",
+        "window_s": 55.837229588999435,
+        "requests": 10000,
+        "arrival_per_s": 179.0919799138837,
+        "mean_response_ms": 7526.944453679716,
+        "predicted_L": 1348.0153849113262,
+        "observed_L": 1348.0112229279239,
+        "absolute_error": 0.004161983402354963,
+        "disk_only_mm1_response_ms": 5.589743228811928
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_on_per_save/1/metrics/metrics.jsonl",
+        "window_s": 63.065947900999845,
+        "requests": 16888,
+        "arrival_per_s": 267.7831787529869,
+        "mean_response_ms": 4778.173738842305,
+        "predicted_L": 1279.5145524212367,
+        "observed_L": 1279.5098542044916,
+        "absolute_error": 0.004698216745055106,
+        "disk_only_mm1_response_ms": 11.08550417767612
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_on_per_save/2/metrics/metrics.jsonl",
+        "window_s": 78.69988548399942,
+        "requests": 16074,
+        "arrival_per_s": 204.24426161672147,
+        "mean_response_ms": 6541.178647705714,
+        "predicted_L": 1335.9982030037183,
+        "observed_L": 1335.9938662379618,
+        "absolute_error": 0.004336765756534078,
+        "disk_only_mm1_response_ms": 6.504199887306937
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_on_per_save/3/metrics/metrics.jsonl",
+        "window_s": 58.2323051190001,
+        "requests": 15280,
+        "arrival_per_s": 262.3973062507949,
+        "mean_response_ms": 4532.664260238278,
+        "predicted_L": 1189.3588920257762,
+        "observed_L": 1189.3548169594292,
+        "absolute_error": 0.00407506634701349,
+        "disk_only_mm1_response_ms": 10.46093299999519
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_on_per_save/4/metrics/metrics.jsonl",
+        "window_s": 73.67907685599948,
+        "requests": 15297,
+        "arrival_per_s": 207.6166077636518,
+        "mean_response_ms": 6328.011171324833,
+        "predicted_L": 1313.800213280955,
+        "observed_L": 1313.7957006672066,
+        "absolute_error": 0.004512613748374861,
+        "disk_only_mm1_response_ms": 6.6500651659863035
+      },
+      {
+        "source": "results/submission_recovery_fixed_20261218_021925/E3_deadline_spike/nodelay_on_per_save/5/metrics/metrics.jsonl",
+        "window_s": 79.83487809200005,
+        "requests": 16353,
+        "arrival_per_s": 204.83528491338262,
+        "mean_response_ms": 6462.5967236215565,
+        "predicted_L": 1323.7678411633146,
+        "observed_L": 1323.7636336572575,
+        "absolute_error": 0.00420750605712783,
+        "disk_only_mm1_response_ms": 6.529299386853148
+      }
+    ]
+  }
 }

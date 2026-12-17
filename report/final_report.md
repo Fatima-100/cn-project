@@ -1,19 +1,19 @@
 # Scalable online-exam server
 
-| Evidence class | Meaning |
+| Evidence | Status |
 |---|---|
-| Automated verification | 434 tests passed; see evidence/verification.json |
-| Local E3 | 2,000 clients, four settings, five runs each; loopback only |
-| Historical archive | Original E2/E4/E5/E6/E8 JSONs and selected TCP captures |
-| Full Linux matrix | 215 required runs; 214 unresolved gate checks |
+| Code verification | 452 tests passed; Ruff passed; actual JUnit retained |
+| Selected Docker data | 235/235 selected runs; 47/47 settings with five seeds |
+| Recovery | 10/10 corrected trials; 20,000 clients; zero loss, duplicates or timer errors |
+| Remaining gates | Measured performance limits, team review, signatures and viva |
 
-Computer Networks - Assignment 3. Team: Fatima Sajid, Umm-e-Aimen and Manahil Amin. Team contributions and AI-assisted implementation are disclosed in AI_USAGE.md.
+Computer Networks - Assignment 3. Section B. Team: Fatima Sajid (SP25-BSE-041); Umme Aiman (SP25-BSE-137); Minahil Amin (SP25-BSE-062). Team contributions and AI-assisted implementation are disclosed in AI_USAGE.md.
 
-Evidence-qualified implementation report, 17 December 2026. This document distinguishes current automated verification, newly collected Windows loopback measurements, and historical Linux artifacts. These datasets are not pooled or represented as equivalent.
+Evidence-qualified report updated 18 December 2026. All server, storage, session, deployment and non-E5 driver bytes are unchanged from the previous campaign. E5 uses a corrected retry client and a separate ten-run cohort. Per-run source identities and the byte-comparison proof are retained; previous E5 trials are excluded from new CIs.
 
-Code base: 91b9e8d7153a; uncommitted changes: True. The source digest and per-run records are preserved with the measurements.
+Code base: e314ee0b3ca7; uncommitted changes: True. The source digest and per-run records are preserved with the measurements.
 
-Submission status: 1/215 completed Linux runs; 214 unresolved evidence checks. Completion establishes experiment coverage, not that every performance target was met. The teacher determines the final score.
+Verification status: 235/235 selected runs; 47/47 settings with five seeds. The coverage and integrity gates pass. Recovery passes ten 2,000-client trials. Overload failures and other missed targets remain results; complete coverage does not mean every performance target passed.
 
 ## 1. Problem analysis and stakeholder requirements
 
@@ -79,17 +79,22 @@ New behavioral tests hold a commit pending while initiating shutdown, saturate a
 
 A passing suite proves the exercised cases. It does not replace the required Linux measurements or establish behavior under arbitrary hardware failures. E5 additionally checks stored answer content; bounded total deadlines prevent permanent failure hangs.
 
+A regression reproduced event-loop blocking on a session mutex held during another student's persistence. V3 now offloads session and SQLite reads as well as writes. The client also discards failed RESUME/replay streams, preventing late replies from being interpreted as the next RPC response. Both fixes have behavioral regressions.
+
+Actual four-process generator baseline: 5 seeds at 2000 clients, V3 with an in-memory store and small paper; 3559/10000 completed. RPC rate 302.4 +/- 60.3/s. There were 6441 failed clients. This shared generator/server CPU baseline does not establish headroom or isolate the generator from V3 executor overhead.
+
 ## 6. Experimental setup and methodology
 
-| Experiment | Required configurations |
-|---|---|
-| E1 | V1/V3 x 100/500/1000/2000 clients; V2 starvation characterization |
-| E2 | 10/60 s x backlog 128/1024/4096 x somaxconn 128/4096 |
-| E3 | NODELAY on/off x per-save/group, fresh runs, 2000 submits/5 s |
-| E4-E5 | Persistent/short-lived; V1/V3 disconnect and crash recovery |
-| E6 | Simultaneous 50/30/20 mix plus idle/keepalive detection |
-| E7 | Baseline, cookie, slow-client and NAT-defense comparisons |
-| E8 | Controlled buffer/reader combinations plus mobile-loss download |
+| Experiment | Completed final runs | Settings with data |
+|---|---|---|
+| E1_concurrency | 60/60 | 12/12 |
+| E2_burst | 60/60 | 12/12 |
+| E3_deadline_spike | 20/20 | 4/4 |
+| E4_timewait | 10/10 | 2/2 |
+| E5_failures | 10/10 | 2/2 |
+| E6_heterogeneous | 15/15 | 3/3 |
+| E7_security | 35/35 | 7/7 |
+| E8_tcp_tuning | 25/25 | 5/5 |
 
 Every run has a configuration, seed, unique database, source digest, environment snapshot and completed-run marker. A measured baseline may have service failures; those are retained. Infrastructure failures and interrupted runs cannot count as completed evidence.
 
@@ -97,78 +102,139 @@ The matrix requests five distinct seeds per configuration. Confidence intervals 
 
 The server container is limited to 2 CPU and 2 GB in Compose. E1/E5 are documented as same-container generator/server workloads. Mixed-path experiments use separate client containers. Bandwidth applies to the shaped group/interface, not an assumed dedicated 2 Mbps link for every mobile student. Verify actual settings before interpreting results.
 
-## 7. Current local deadline-spike measurements
+The selected matrix contains 225 unchanged non-E5 runs and ten corrected E5 runs. Original V3 seed4 was the first reproduction; the other nine E5 trials use shuffled seed 20261218. The previous E5 cohort, including eight timeouts, is preserved under baseline_recovery. Each setting's CI uses one driver version and five distinct seeds. evidence/recovery_change_scope.json proves the narrow code change.
 
-| Local configuration | Runs | Mean run p95 ms | Failures / attempts |
-|---|---|---|---|
-| nodelay_off_group | 5 | 84.76 +/- 27.16 | 0 / 10000 |
-| nodelay_off_per_save | 5 | 1003.46 +/- 2309.79 | 0 / 10000 |
-| nodelay_on_group | 5 | 328.76 +/- 635.30 | 0 / 10000 |
-| nodelay_on_per_save | 5 | 2110.21 +/- 3416.69 | 563 / 10000 |
+## 7. Current concurrency and login results (E1-E2)
 
-![local_e3.png](generated/figures/local_e3.png)
+| E2 setting (n runs) | Failed / attempted | Total login p95 ms |
+|---|---|---|
+| t10_b128_somax128 (5) | 0/10000 | 2213.0 +/- 2007.4 |
+| t10_b128_somax4096 (5) | 0/10000 | 1181.7 +/- 582.8 |
+| t10_b1024_somax128 (5) | 0/10000 | 2425.0 +/- 2504.4 |
+| t10_b1024_somax4096 (5) | 0/10000 | 1767.5 +/- 3068.8 |
+| t10_b4096_somax128 (5) | 0/10000 | 916.0 +/- 549.8 |
+| t10_b4096_somax4096 (5) | 0/10000 | 1003.3 +/- 580.1 |
+| t60_b128_somax128 (5) | 0/10000 | 58.7 +/- 40.1 |
+| t60_b128_somax4096 (5) | 0/10000 | 168.0 +/- 328.6 |
+| t60_b1024_somax128 (5) | 0/10000 | 41.0 +/- 11.8 |
+| t60_b1024_somax4096 (5) | 0/10000 | 194.8 +/- 310.4 |
+| t60_b4096_somax128 (5) | 0/10000 | 50.9 +/- 23.3 |
+| t60_b4096_somax4096 (5) | 0/10000 | 45.9 +/- 15.4 |
 
-These are newly collected Windows loopback measurements with 2,000 clients per run. The generator and server share this machine. They do not reproduce the Linux qdisc profiles or prove mixed-network fairness. Configuration-specific raw JSON, per-client records, CSV and provenance are retained under results/local_verified_retry.
+![deadline_e1.png](generated/figures/deadline_e1.png)
 
-An earlier local batch exposed initial connection refusals. It is preserved separately under results/local_verification. The revised driver uses bounded jittered connection retries, records retries and late submissions, and retains failures. It does not silently turn a failed first attempt into a zero-latency observation.
+E1 points are means of available final-version runs; absent points are not zeros. Server and generator share the two-CPU, 2-GB container. Full paper parsing and disk work can therefore compete with request generation. E2 measures actual LOGIN RPCs over the campus path; it separates TCP setup from total login completion. The table states the repetition count; single runs cannot establish repeatability.
 
-The graph reports mean per-run p95 with between-run uncertainty and total failures. A configuration with low latency among successful clients but many failures is not automatically preferable. The all-submit goal also needs actual submission offsets and last-ACK time, not only successful-request median latency.
+E1 uses roughly 5-s autosave and heartbeat periods and a 20-s simulated exam; normal autosave is 30 s. Its overall-client failures are not synonymous with lost acknowledged answers. The separate E2 sixty-second arrival test measures the specified login target.
 
-## 8. Archived Linux transport and recovery observations
+## 8. Current deadline, reuse and recovery results (E3-E5)
 
-![historical_e4.png](generated/figures/historical_e4.png)
+| Setting (n) | Correctness / failures | Timing / fairness |
+|---|---|---|
+| E3 nodelay_on_group (5) | 0 failed | Last ACK 5.06 +/- 0.05 s; Jain 0.699 +/- 0.110 |
+| E3 nodelay_on_per_save (5) | 1764 failed | Last ACK 7.09 +/- 1.54 s; Jain 0.826 +/- 0.083 |
+| E3 nodelay_off_group (5) | 0 failed | Last ACK 5.23 +/- 0.31 s; Jain 0.643 +/- 0.069 |
+| E3 nodelay_off_per_save (5) | 1508 failed | Last ACK 7.00 +/- 1.71 s; Jain 0.808 +/- 0.063 |
+| E4 persistent (5) | 0 RPC errors | New TIME_WAIT 100.0 +/- 0.0 |
+| E4 short_lived (5) | 0 RPC errors | New TIME_WAIT 3068.2 +/- 42.4 |
+| E5 v1_threaded (5) | Lost 0; dup 0; timer 0 | Recovery p95 8.97 +/- 0.47 s |
+| E5 v3_async (5) | Lost 0; dup 0; timer 0 | Recovery p95 12.22 +/- 3.83 s |
 
-![historical_e5.png](generated/figures/historical_e5.png)
+E3 waits until preparation finishes, then schedules submissions across five seconds. Its setup SAVE latency is not the steady-state SAVE target. The last ACK clock starts at that submission window. Failed clients, late attempts and readiness are retained. A deadline run with all ACKs can still have a late attempt or low latency fairness.
 
-Archived E4 contains five real HEARTBEAT-RPC runs per mode, 100 clients and 30 RPCs/client. Persistent reuse reduces connection churn. The observed short-lived TIME_WAIT count is consistent with 3,000 RPC connections plus 100 login connections, rather than evidence that the client exhausted its ports.
+E5 starts its crash timer after every student logs in, drops 5%, and hard-kills and restarts the server on the same database. Per-client acknowledged state, duplicate rows, content and remaining-time observations are checked. Zero measured loss is evidence for the tested workloads, not proof against arbitrary hardware failures.
 
-Archived V3 E5 reports 200/200 completed on five seeds with zero lost/duplicate answers. This supports recovery at that tested scale; it is not a 2,000-client crash proof for the modified implementation. Archived Nagle pcaps and selected E2/E6/E8 socket/counter artifacts remain available. Their hashes protect integrity, not missing-run completeness.
+E4 counts newly observed TIME_WAIT tuples, retaining raw before/after sets. The client is the active closer. Normal wide-port-range reuse tests and controlled port-exhaustion probes must be identified separately.
 
-## 9. Analytical model versus observations
+Earlier E5 evidence includes eight 300-s timeouts. Its client closed usable connections on BUSY, ignored retry hints and reset operation backoff after successful RESUME. The corrected client keeps BUSY connections, honors retry delays, and retains backoff until the original SAVE/SUBMIT is acknowledged. Terminal errors fail explicitly. All ten corrected trials completed 2,000 clients with zero lost/duplicate answers, content mismatches or timer inconsistencies. Original failed trials remain baseline evidence.
 
-| Quantity | Prediction / observation / limit |
+E5 still sends 20 answers/client with uniform 0.2-1.0s think time. The think-only offered load can approach 3333 saves/s at 2000 active clients, versus 66.67/s nominal saves. This is not measured throughput. The 300-s experiment deadline, 5-s RPC timeout, 100 dropped clients/trial, crash timing, packet capture and durable ACK rules were unchanged.
+
+## 9. Analytical model and measured comparisons
+
+| Quantity | Prediction / available observation |
 |---|---|
-| Arrival | 2000/10 = 200 connections/s; assumed 35 ms SYN residence -> mean 7 |
-| Accept stall | Backlog 128 / 200 per second = 0.64 s; verify effective limit |
-| Finite E4 closes | Expected 3100; archived mean 3097.2 |
-| Port budget | Captured 32768-60999 -> 28232 ports; illustrative 470.53/s at 60 s |
-| Five-second burst | 400 closes/s x 5 s -> 2000; not steady-state 24000 |
-| SYN-loss model | p=0.02, 1 s doubling intervals -> mean extra 20.83 ms under assumptions |
-| Detection | Approx. 90 s predicted; archived 92.59 s, only one kernel trial |
-| Request occupancy | NOT MEASURED: collect same-window mean W and observed L |
+| Login arrivals | 2000/10=200/s; 2000/60=33.33/s. Assumed 35-ms SYN residence gives mean 7. |
+| Accept stall | 128/200=0.64s at the mean burst rate; compare captured effective limits and drops. |
+| Writer service | Independent actual FULL/WAL writer mu=358.0/s; not a full-server throughput measurement. |
+| Port budget | Captured range [32768, 60999]; 28232 ports; illustrative 470.53/s at 60 s/no reuse. |
+| TIME_WAIT | 100*(30+1)=3100 short-lived closes; current new tuples 3068.2 +/- 42.4 |
+| Keepalive | 60+10*3~90s; observed 92.36 +/- 0.33 s |
+| E1 V3 n2000 occupancy | Predicted L 687.843 +/- 163.886; integrated L 830.172 +/- 273.139 |
+| E3 group occupancy | Predicted L 1219.262 +/- 170.173; integrated L 1219.258 +/- 170.173 |
+| fin_timeout experiment | tcp_fin_timeout=5: 150/150 TIME_WAIT sockets retained at 11 s over 5 isolated trials; this is FIN-WAIT-2 tuning. |
+| 128-port probe: persistent | 5 fresh namespaces; EADDRNOTAVAIL total=0. Normal lab port range differs. |
+| 128-port probe: short_lived | 5 fresh namespaces; EADDRNOTAVAIL total=14860. Normal lab port range differs. |
 
-Calculations are executable in experiments/capacity_model.py and explained in docs/model.md. Little's Law uses a mean response time in a matching observation window. The earlier median-based request-occupancy inference is withdrawn; observed same-window occupancy is still required to complete that comparison.
+Little's Law uses mean dispatch latency and independently integrated request gauges from the same complete observation window. It checks finite-workload conservation; it does not independently validate a stationary M/M/1 model. A single mean or p99 cannot establish a stable queue. Per-run calculations and input sources are retained.
 
-The historical disk benchmark is a Windows microbenchmark. Its service rate is an input assumption, not a measured Linux server capacity. Group commit is a bulk-service system; variable batches and scheduling break simple M/M/1 assumptions. Rates fitted to observed latency must not be represented as independent predictions.
+The service input is five actual AnswerStore calibrations from the byte-identical FULL/WAL store. Disk-only M/M/1 omits session writes, network, CPU and batching waits. Group commit is bulk service. These simplifications explain model limitations rather than fitting the service rate to the measured latency.
 
-## 10. Security hardening, NAT effects and ethics
+Five isolated active-SYN probes captured the early retries. Kernel linear retries=4; tcp_syn_retries=6. At independent SYN loss p=0.02, the model gives mean extra 20.408 ms. Later intervals follow the documented kernel schedule, not a claim that the full timeout was captured. Active SYN and passive SYN-ACK schedules differ.
 
-All attack-style runs are confined to the isolated Docker lab. The driver checks the server, router, clients and attacker with the preflight guard before execution. The attack endpoint is fixed to 10.10.40.20 on the experimental port; no public or university host is accepted as a target.
+The overloaded E1 occupancy comparison can disagree substantially: integrated gauges include time spent by dispatches that end in cancellation or connection errors, while the latency histogram records completed dispatches. Those populations need not match. Treat that row as a limitation of the measurement, not a successful Little's Law validation.
 
-The SYN comparison is bounded to 1,000 probes. Automatic RST replies from the attacker are suppressed only for that private endpoint during the run so genuine half-open pressure can be observed. The rule and modified kernel settings are restored during cleanup. Counter evidence must show whether cookies actually activated; merely enabling the setting is not evidence of defense effectiveness.
+## 10. Security defenses, NAT effects and ethics
 
-Slow-client defense is compared with a long pre-login baseline. NAT experiments compare a strict retained per-IP slot policy against post-login release and session throttling. One hundred legitimate NAT clients run during the bounded workload; their failures, latency and saved-answer progress are the outcomes of interest, not only attacker eviction.
+| E7 setting (n) | Legitimate failures / attempted | SAVE p95 ms |
+|---|---|---|
+| baseline (5) | 0/500 | 1017.2 +/- 337.6 |
+| syn_cookies_off (5) | 500/500 | NO SUCCESSFUL SAVEs |
+| syn_cookies_on (5) | 0/500 | 879.0 +/- 252.4 |
+| slow_unprotected (5) | 0/500 | 994.2 +/- 370.3 |
+| slow_protected (5) | 0/500 | 869.5 +/- 260.9 |
+| nat_strict (5) | 405/500 | 243.1 +/- 54.0 |
+| nat_layered (5) | 0/500 | 977.6 +/- 240.8 |
 
-The isolated comparisons record legitimate-client outcomes, attack traffic and kernel counters. Their current coverage is 1/215 completed Linux runs; 214 unresolved evidence checks. Original ethics dates and signatures are preserved; no proposal submission record or signature is invented.
+Every security run passes the isolation guard on server, router, clients and attacker. There is no default route. The fixed private target is 10.10.40.20:9010. SYN work is bounded at 1000 probes; application abuse at 2000 messages. Temporary RST filtering and kernel settings are cleaned up. The original signed undertaking is preserved.
 
-## 11. Trade-offs and stakeholder recommendations
+Available cookie counter deltas: off=0, on=3329. Enabling a flag does not establish activation; inspect the corresponding counter and pcap. Missing trials are not zero-impact observations.
 
-| Stakeholder | Recommended compromise |
+The NAT comparison retains a strict IP slot versus releasing it after login and applying session limits. The batched bot sends 20 messages/100ms, enough to exercise the 100/s experimental session bucket. Judge legitimate-client failures and latency alongside BUSY/eviction counts; attack rejection alone is insufficient.
+
+Observed defense activation: slow_unprotected: 0/1000 idle sockets evicted; slow_protected: 1000/1000 idle sockets evicted; layered NAT bot: 10000 requests, 4984 BUSY replies.
+
+## 11. Mixed paths, TCP behavior and buffers (E6-E8)
+
+| Path / setting (n) | Failures | Latency or detection; fairness |
+|---|---|---|
+| E6 campus (5) | 0 | SAVE p99 1320.9 +/- 1667.5 ms; Jain 0.995 +/- 0.003 |
+| E6 broadband (5) | 0 | SAVE p99 1347.2 +/- 1660.6 ms; Jain 0.995 +/- 0.003 |
+| E6 mobile (5) | 0 | SAVE p99 1566.3 +/- 1566.5 ms; Jain 0.995 +/- 0.002 |
+| dead_peer_idle5 (5) | n/a | 5.44 +/- 0.14 s |
+| dead_peer_keepalive90 (5) | n/a | 92.36 +/- 0.33 s |
+| E8 default_fast (5) | 0 | Download 76.6 +/- 25.2 ms; Jain 0.880 +/- 0.065 |
+| E8 small_fast (5) | 0 | Download 93.7 +/- 14.6 ms; Jain 0.959 +/- 0.029 |
+| E8 default_slow (5) | 0 | Download 1279.5 +/- 90.4 ms; Jain 0.999 +/- 0.001 |
+| E8 small_slow (5) | 0 | Download 1252.9 +/- 92.1 ms; Jain 1.000 +/- 0.000 |
+| E8 mobile_default_fast (5) | 0 | Download 19111.9 +/- 666.7 ms; Jain 0.968 +/- 0.019 |
+
+E6 uses real campus/broadband/mobile containers with a 50/30/20 split. 2000 clients arrive over 60 s and each sends five saves over 20 s. This accelerated rolling workload is not 2000 continuously active clients. Within-path fairness uses acknowledged saves per actual elapsed time; failed clients' delivered progress remains included.
+
+E8 controls receive buffers independently of reader pacing, with 20 downloads per run. Buffers are set before connect; incomplete chunks fail; diagnostics follow the timed transfer. Saved ss-tim samples contain cwnd, RTO and skmem. Available mobile RetransSegs delta=973. Default-algorithm observations do not constitute a comparison of algorithms.
+
+Captured small/slow zero-window advertisements=264; sender buffer limits=87040-374272 (15 distinct) bytes. Saved mobile samples: algorithm=['cubic'], cwnd=1-23 segments, RTO=256-2440 ms. A paper smaller than the sender buffer can be queued without blocking the application even while the receive window limits wire transmission.
+
+## 12. Stakeholder trade-offs and recommendation
+
+| Stakeholder | Recommended compromise / evidence boundary |
 |---|---|
-| Students / NAT labs | Loose pre-login IP cap, post-login session limits; bounded retries |
-| Mobile users | Persistent token-based RESUME; documented heartbeat/read-timeout balance |
-| Exam cell | Durable ACK, persisted timer, idempotent finalization; accept measured flush cost |
-| Network team | Verify per-group aggregate rate; keep connection churn low |
-| Security / operations | Resource caps, isolated defense evidence, actual counter monitoring |
-| Management / helpdesk | Measured CPU/RSS/FD cost; simple logs and reproducible diagnostics |
+| Students / NAT labs | Persistent sessions, per-session limits and bounded jittered retries; judge E7 legitimate failures. |
+| Exam cell | Keep durable ACK and authoritative timer; use the measured group-commit deadline/recovery observations. |
+| Security | Cookie/slow-client defenses plus session throttling; verify actual activation and NAT harm. |
+| Network team | Avoid handshake churn; group bandwidth is shared. Interpret E6/E8 loss and slow-reader evidence. |
+| Management | Treat V3 as a candidate, not a validated 2000-client deployment. E1 shares CPU with the generator. |
+| Helpdesk | Preserve run/session IDs, explicit BUSY hints, reconnect and timer logs; explain retry limits. |
 
-Recommend V3 as the controlled deployment candidate, with durable SQLite WAL storage, persistent connections, validated credentials, bounded queues and explicit retry hints. This is conditional on the remaining Linux comparison; no claim is made that it is universally fastest or uses less RSS than V1 on every machine.
+Current V3 n2000 failed clients: 7949/10000. Login p95 4726.4 +/- 187.9 ms. Missed targets remain results. Use the highest measured satisfactory scale as a qualification limit and collect five-seed evidence before promising larger deployments.
 
-Separate concurrency model from flush policy when attributing a result. Do not label a per-save penalty as a threading penalty if the compared servers used different policies. Likewise distinguish p50 from p95; approximately 30 ms in the older E3 table was a median, not the p95. Historical group-commit fairness below 0.9 is a missed goal requiring explanation, not a number to reverse or omit.
+V2 pins 64 workers to persistent sessions, so kernel-connect success can precede a long application-login wait. V1 spends a thread per connection. V3 avoids that thread-per-client cost but still competes for CPU, disk and executor capacity. The measured hardware constraint and observed missed targets limit the recommendation.
 
-## 12. Limitations, provenance and references
+Keep durability when optimizing latency. Corrected recovery passes five distinct seeds per server; this does not make every throughput target pass. Further improvement should address shared generator/server resource contention and the reported latency limits.
 
-Independent packet loss does not model every real cellular outage. Single-host testing shares CPU and virtual-disk effects. Historical captures predate the current code and must not be presented as current-version validation. Only one kernel-keepalive trial and three short-idle trials are currently archived. E1/E3 original raw data and the complete E6/E8 matrix remain missing from the historical archive.
+## 13. Limitations, provenance and references
+
+235/235 selected runs; 47/47 settings with five seeds. The corrected E5 driver has its own source identity; application bytes and all other drivers match the previous tested snapshot. The scope proof records every unchanged file hash. Older E5 results are not pooled into corrected CIs. Single-host Docker shares CPU and storage; E1/E5 co-locate generator/server. Independent loss is not a complete cellular outage model. Full coverage does not eliminate measured failures.
 
 The group attribution is preserved with transparent AI disclosure. The teacher's separate group-written-core requirement still requires the team's direct discussion with the instructor. Generated remediation, including core changes, is logged accurately in AI_USAGE.md; a successful test run does not resolve an authorship constraint.
 
@@ -180,16 +246,16 @@ V. Paxson et al., RFC 6298, Computing TCP's Retransmission Timer, June 2011. htt
 
 Linux kernel documentation, IP Sysctl, accessed 17 December 2026. https://docs.kernel.org/networking/ip-sysctl.html
 
-Project evidence: evidence/manifest.json; evidence/e5_v3_seed1..5.json; evidence/e4_*_real_seed*.json; results/local_verified_retry; docs/model.md. Run metadata includes source digest, settings, context and artifact hashes.
+Selected snapshot: results/submission_recovery_fixed_20261218_021925; baseline_recovery retains earlier E5 trials. Every completed run retains settings, source identity and artifact hashes. evidence/recovery_change_scope.json records compatibility; evidence/submission_manifest.json inventories delivered files.
 
-## 13. Reproduction and remaining submission gates
+## 14. Reproduction and submission gates
 
 | Gate | Current status |
 |---|---|
-| Code correctness checks | 434 verified tests; see stored log |
+| Code correctness checks | 452 verified tests; see stored log |
 | Local E3 matrix | 20 completed loopback runs |
 | Historical integrity | Hash manifest checked; completeness is a separate question |
-| New Linux campaign | 1/215 completed Linux runs; 214 unresolved evidence checks |
+| New Linux campaign | 235/235 selected runs; 47/47 settings with five seeds |
 | Report | Editable source, measured figures and paginated PDF generated |
 | Final grade | Instructor assessment; no guaranteed 93/93 claim |
 
@@ -199,6 +265,6 @@ On a host with a working Docker Linux engine, run python -m experiments.suite --
 
 Run python experiments/validate_evidence.py --root results/current. Its default is the full configuration/seed gate, not a hash-only check. The complete failure list is written to report/generated/coverage.json. Archive-only validation requires --integrity-only and cannot establish experiment completeness.
 
-Generate current tables with experiments/build_report_tables.py --root results/current. Regenerate this report with python -m experiments.build_submission after collecting the remaining runs. Review changed measurements and conclusions before final submission.
+Rebuild this report using model_inputs/build_recovery_report.py --snapshot-root results/submission_recovery_fixed_20261218_021925. Run experiments/validate_evidence.py --root on that snapshot; its full-coverage and artifact checks must pass. Reproduced experiments should use a fresh output root.
 
 Attach the original proposal or its genuine submission record, the full data archive, individual contributions and ethics undertaking. Rehearse the failure/recovery demo and prepare each member to explain both their own component and its interactions.
