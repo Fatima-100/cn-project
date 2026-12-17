@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import random
 import statistics
 import sys
 import time
@@ -25,7 +26,7 @@ import protocol  # noqa: E402
 
 def jains_fairness(values: list[float]) -> float:
     if not values or sum(values) == 0:
-        return 1.0
+        return 0.0
     n = len(values)
     s1 = sum(values)
     s2 = sum(v * v for v in values)
@@ -38,17 +39,30 @@ async def measure_group(
     group_name: str,
     n_clients: int,
     n_saves: int = 5,
+    seed: int = 1,
+    start_at: float = 0.0,
+    duration_s: float = 0.0,
+    arrival_s: float = 0.0,
 ) -> dict[str, Any]:
     latencies_ms: list[float] = []
+    clients: list[dict[str, Any]] = []
     ok = 0
 
     async def _one(idx: int) -> None:
         nonlocal ok
+        writer = None
+        rec: dict[str, Any] = {"client": idx, "ok": False, "saves": 0, "error": None}
+        clients.append(rec)
+        rng = random.Random(seed * 100003 + idx)
+        work_started = time.monotonic()
         try:
+            await asyncio.sleep(max(0.0, start_at - time.time()) + rng.uniform(0, arrival_s))
+            work_started = time.monotonic()
             reader, writer = await asyncio.wait_for(
                 asyncio.open_connection(host, port), timeout=5.0
             )
             dec = protocol.FrameDecoder()
+            rec["source_ip"] = writer.get_extra_info("sockname")[0]
 
             async def rpc(mtype: str, payload: dict[str, Any]) -> dict[str, Any]:
                 writer.write(protocol.encode(mtype, payload))
@@ -68,7 +82,11 @@ async def measure_group(
             if login.get("type") != "LOGIN_OK":
                 raise RuntimeError(f"LOGIN failed: {login}")
             tok = login["session"]
-            for seq in range(1, n_saves + 1):
+            seq = 0
+            while seq < n_saves:
+                if seq and duration_s:
+                    await asyncio.sleep(duration_s / max(n_saves - 1, 1) * rng.uniform(0.8, 1.2))
+                seq += 1
                 t0 = time.perf_counter()
                 reply = await rpc(
                     "SAVE", {"session": tok, "seq": seq, "qid": f"q{seq}", "answer": "B"}
@@ -76,14 +94,24 @@ async def measure_group(
                 if reply.get("type") != "ACK" or reply.get("seq") != seq:
                     raise RuntimeError(f"SAVE failed: {reply}")
                 latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+                rec["saves"] += 1
             hb = await rpc("HEARTBEAT", {"session": tok})
             if hb.get("type") != "ACK":
                 raise RuntimeError(f"HEARTBEAT failed: {hb}")
             ok += 1
-            writer.close()
-            await writer.wait_closed()
-        except Exception:
-            pass
+            rec["ok"] = True
+        except Exception as exc:
+            rec["error"] = f"{type(exc).__name__}: {exc}"
+        finally:
+            elapsed = max(time.monotonic() - work_started, 1e-9)
+            rec["elapsed_s"] = elapsed
+            rec["goodput_saves_per_s"] = rec["saves"] / elapsed
+            if writer is not None:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except OSError:
+                    pass
 
     await asyncio.gather(*(_one(i) for i in range(n_clients)))
     s = sorted(latencies_ms)
@@ -91,6 +119,10 @@ async def measure_group(
         "group": group_name,
         "n_clients": n_clients,
         "ok_clients": ok,
+        "failed_clients": n_clients - ok,
+        "clients": clients,
+        "latencies_ms": latencies_ms,
+        "jain_goodput": jains_fairness([float(c["goodput_saves_per_s"]) for c in clients]),
         "samples": len(s),
         "mean_ms": round(statistics.fmean(s), 3) if s else 0.0,
         "p50_ms": round(s[len(s) // 2], 3) if s else 0.0,
@@ -216,6 +248,9 @@ def main() -> None:
     p.add_argument("--group", default="campus")
     p.add_argument("--clients", type=int, default=20)
     p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--start-at", type=float, default=0)
+    p.add_argument("--duration", type=float, default=0)
+    p.add_argument("--arrival-s", type=float, default=0)
     p.add_argument("--dead-peer-docker", action="store_true", help="Run server-side dead-peer test")
     p.add_argument("--server-container", default="exam_server")
     p.add_argument("--client-container", default="exam_client_hostel")
@@ -231,7 +266,9 @@ def main() -> None:
         default_dir = Path("results") / "E6_heterogeneous" / "dead_peer" / str(a.seed)
         out_dir = Path(a.out) if a.out else default_dir
     else:
-        res = asyncio.run(measure_group(a.host, a.port, a.group, a.clients))
+        res = asyncio.run(measure_group(a.host, a.port, a.group, a.clients,
+                                       seed=a.seed, start_at=a.start_at,
+                                       duration_s=a.duration, arrival_s=a.arrival_s))
         res["seed"] = a.seed
         default_dir = Path("results") / "E6_heterogeneous" / a.group / str(a.seed)
         out_dir = Path(a.out) if a.out else default_dir

@@ -8,6 +8,10 @@ venv/
 .pytest_cache/
 .ruff_cache/
 
+# Generated local reports, review images, and temporary verification helpers
+tmp/
+output/
+
 # SQLite / runtime data
 *.db
 *.db-wal

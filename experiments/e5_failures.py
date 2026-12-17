@@ -21,10 +21,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import platform
 import random
 import socket
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -117,10 +119,29 @@ class Student:
         self.token: str | None = None
         self.acked: dict[str, int] = {}
         self.submitted = False
+        self.remaining_samples = []
+        self.timer_inconsistencies = 0
+        self._smallest_remaining = None
         self.reconnects = 0
         self.lost_seen = 0
         self.dup_seen = 0
         self.recovered_after: float | None = None
+
+    def _observe_remaining(self, reply: dict[str, Any]) -> None:
+        value = reply.get("remaining")
+        valid = (isinstance(value, (int, float)) and not isinstance(value, bool)
+                 and math.isfinite(value) and value >= 0)
+        self.remaining_samples.append({
+            "remaining": value if valid else repr(value),
+            "observed_monotonic_s": time.monotonic(),
+        })
+        if not valid:
+            self.timer_inconsistencies += 1
+            return
+        if self._smallest_remaining is not None and value > self._smallest_remaining + 0.1:
+            self.timer_inconsistencies += 1
+        self._smallest_remaining = (value if self._smallest_remaining is None
+                                    else min(value, self._smallest_remaining))
 
     def _check_held(self, held: list[Any]) -> None:
         qids = [h[0] for h in held]
@@ -135,6 +156,7 @@ class Student:
         base, cap = float(self.cfg["backoff_base_s"]), float(self.cfg["backoff_cap_s"])
         delay = base
         while True:
+            link = None
             try:
                 link = await Link.open(self.port)
                 if self.token is None:
@@ -154,14 +176,24 @@ class Student:
                     t_kill = crash.get("t_kill")
                     if t_kill and self.recovered_after is None and time.monotonic() > t_kill:
                         self.recovered_after = time.monotonic() - t_kill
+                self._observe_remaining(reply)
                 return link
             except NET_ERRORS:
+                if link is not None:
+                    link.abort()
                 self.reconnects += 1
                 await asyncio.sleep(self.rng.uniform(0, delay))
                 delay = min(cap, delay * 2)
 
-    async def run(self, crash: dict[str, Any], drops_at: int | None) -> None:
+    async def run(
+        self, crash: dict[str, Any], drops_at: int | None,
+        ready: asyncio.Queue | None = None, start: asyncio.Event | None = None,
+    ) -> None:
         link = await self.connect(crash)
+        if ready is not None:
+            ready.put_nowait(self.idx)
+        if start is not None:
+            await start.wait()
         k = int(self.cfg["answers_per_client"])
         lo, hi = self.cfg["think_s"]
         for step in range(1, k + 1):
@@ -185,8 +217,9 @@ class Student:
                     ack = await link.request(
                         "SAVE", session=self.token, seq=step, qid=qid, answer="A"
                     )
-                    if ack["type"] != "ACK":
+                    if ack["type"] != "ACK" or ack.get("seq") != step:
                         raise ConnectionError(f"SAVE rejected: {ack}")
+                    self._observe_remaining(ack)
                     self.acked[qid] = step
                     break
                 except NET_ERRORS:
@@ -195,6 +228,9 @@ class Student:
         while True:
             try:
                 final = await link.request("SUBMIT", session=self.token, seq=k + 1)
+                if final.get("type") != "ACK" or final.get("seq") != k + 1:
+                    raise ConnectionError(f"SUBMIT rejected: {final}")
+                self._observe_remaining(final)
                 self.submitted = final.get("final") is True
                 break
             except NET_ERRORS:
@@ -206,6 +242,7 @@ class Student:
         link = await self.connect(crash)
         reply = await link.request("RESUME", session=self.token, last_seq=0)
         link.abort()
+        self._observe_remaining(reply)
         held = reply["held"]
         qids = [h[0] for h in held]
         held_map = {h[0]: h[1] for h in held}
@@ -226,8 +263,11 @@ async def run_e5(server: ServerProc, cfg: dict[str, Any], seed: int, crash_on: b
     droppers = set(rng.sample(range(n), max(1, round(float(cfg["disconnect_fraction"]) * n))))
     crash: dict[str, Any] = {}
     loop = asyncio.get_running_loop()
+    ready: asyncio.Queue = asyncio.Queue()
+    start = asyncio.Event()
 
     async def crasher() -> None:
+        await start.wait()
         await asyncio.sleep(float(cfg["crash_at_s"]))
         crash["t_kill"] = time.monotonic()
         server.kill()
@@ -237,11 +277,14 @@ async def run_e5(server: ServerProc, cfg: dict[str, Any], seed: int, crash_on: b
 
     tasks = [
         asyncio.create_task(
-            s.run(crash, rng.randint(1, k) if i in droppers else None)
+            s.run(crash, rng.randint(1, k) if i in droppers else None, ready, start)
         )
         for i, s in enumerate(students)
     ]
     crash_task = asyncio.create_task(crasher()) if crash_on else None
+    for _ in range(n):
+        await ready.get()
+    start.set()
     await asyncio.gather(*tasks)
     if crash_task is not None:
         await crash_task
@@ -254,13 +297,23 @@ async def run_e5(server: ServerProc, cfg: dict[str, Any], seed: int, crash_on: b
         1 for s, c in zip(students, checks, strict=True) if s.submitted and c["complete"]
     )
     return {
+        "client_checks": [
+            {"student_id": s.idx, "acked": s.acked, "submitted": s.submitted,
+             "reconnects": s.reconnects, "recovery_s": s.recovered_after,
+             "remaining_samples": s.remaining_samples,
+             "timer_inconsistencies": s.timer_inconsistencies,
+             "lost_seen": s.lost_seen, "duplicates_seen": s.dup_seen, **check}
+            for s, check in zip(students, checks, strict=True)
+        ],
         "n_clients": n,
+        "clients_logged_in_before_exam": n,
         "answers_per_client": k,
         "dropped_clients": len(droppers),
         "server_crashed": crash_on,
         "outage_s": round(crash["t_up"] - crash["t_kill"], 3) if crash_on else 0.0,
         "completed": completed,
         "lost_answers": lost,
+        "timer_inconsistencies": sum(s.timer_inconsistencies for s in students),
         "duplicated_answers": dup,
         "reconnect_attempts": sum(s.reconnects for s in students),
         "clients_recovered_after_crash": len(rec),
@@ -269,7 +322,8 @@ async def run_e5(server: ServerProc, cfg: dict[str, Any], seed: int, crash_on: b
             "p95": rec[int(0.95 * (len(rec) - 1))] if rec else 0.0,
             "max": rec[-1] if rec else 0.0,
         },
-        "pass": lost == 0 and dup == 0 and completed == n,
+        "pass": (lost == 0 and dup == 0 and completed == n
+                 and all(s.timer_inconsistencies == 0 for s in students)),
     }
 
 
@@ -281,13 +335,29 @@ def run_one(cfg: dict[str, Any], seed: int, out_root: Path, crash_on: bool = Tru
         server = ServerProc(cfg["server_cmd"], db, free_port())
         server.start()
         try:
-            summary = asyncio.run(run_e5(server, cfg, seed, crash_on))
+            async def bounded_run() -> dict:
+                return await asyncio.wait_for(run_e5(server, cfg, seed, crash_on),
+                                              timeout=float(cfg.get("run_timeout_s", 300)))
+            summary = asyncio.run(bounded_run())
+            with sqlite3.connect(db) as check_db:
+                bad = check_db.execute(
+                    "SELECT COUNT(*) FROM answers WHERE answer != 'A'"
+                ).fetchone()
+                summary["content_mismatches"] = bad[0]
+                summary["pass"] = summary["pass"] and bad[0] == 0
         finally:
             server.stop()
     label = cfg.get("label", "v1_threaded")
     out_dir = out_root / cfg.get("experiment", "E5_failures") / label / str(seed)
     out_dir.mkdir(parents=True, exist_ok=True)
+    client_checks = summary.pop("client_checks")
+    (out_dir / "client_checks.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in client_checks), encoding="utf-8"
+    )
     (out_dir / "results.json").write_text(
+        json.dumps({"seed": seed, "config": cfg, **summary}, indent=2), encoding="utf-8"
+    )
+    (out_dir / "summary.json").write_text(
         json.dumps({"seed": seed, "config": cfg, **summary}, indent=2), encoding="utf-8"
     )
     (out_dir / "config.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")

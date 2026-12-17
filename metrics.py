@@ -62,6 +62,8 @@ class Metrics:
         self._rows: list[dict[str, Any]] = []
         self._columns: list[str] = ["t_s", "ts"]
         self._t0 = time.monotonic()
+        self._gauge_times: dict[str, float] = {}
+        self._gauge_areas: dict[str, float] = {}
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._jsonl = None
@@ -93,6 +95,12 @@ class Metrics:
 
     def gauge(self, name: str, value: float) -> None:
         with self._lock:
+            now = time.monotonic()
+            previous = self._gauge_times.get(name, self._t0)
+            self._gauge_areas[name] = self._gauge_areas.get(name, 0.0) + (
+                now - previous
+            ) * self._gauges.get(name, 0.0)
+            self._gauge_times[name] = now
             self._gauges[name] = value
 
     # ---- extras ----------------------------------------------------------------------
@@ -107,6 +115,12 @@ class Metrics:
     def summary(self) -> dict[str, Any]:
         """Cumulative counters, gauges and histogram percentiles (for the whole run)."""
         with self._lock:
+            now = time.monotonic()
+            window = max(now - self._t0, 1e-9)
+            integrals = {}
+            for name, value in self._gauges.items():
+                area = self._gauge_areas[name] + (now - self._gauge_times[name]) * value
+                integrals[name] = {"area": area, "window_s": window, "mean": area / window}
             hist = {}
             for name, samples in self._total_hist.items():
                 s = sorted(samples)
@@ -122,6 +136,7 @@ class Metrics:
                 "counters": dict(self._counters),
                 "gauges": dict(self._gauges),
                 "histograms": hist,
+                "gauge_integrals": integrals,
             }
 
     # ---- 1 Hz sampler ----------------------------------------------------------------

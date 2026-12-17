@@ -82,14 +82,16 @@ stateDiagram-v2
 5. The server sends `ACK` for SAVE and SUBMIT only **after the commit is durable**. So if the client received an ACK, the answer survives a server crash.
 6. If the client gets no ACK (lost reply, timeout, disconnect), it retries with the **same `seq`**. Rules 2-4 make this safe.
 
+The `submissions` table in the answer store is the authoritative durable finalization ledger. After its FULL/WAL commit succeeds, the server updates the session-state cache without a second fsync. On startup, the cache is reconciled from that ledger before accepting requests. A crash between the commit and cache update therefore preserves finalization and continues to reject later SAVE operations. Session tokens and absolute deadlines still persist before LOGIN_OK.
+
 ## 6. Resume
 
-After a disconnect the client opens a new connection and sends `RESUME {session, last_seq}`, where `last_seq` is the highest `seq` it saw ACKed. The server replies with `held`, the `(qid, seq)` pairs it has stored. The client resends any answer whose `seq` is not in `held`. The server closes any older connection for the same session.
+After a disconnect the client opens a new connection and sends `RESUME {session, last_seq}`, where `last_seq` is the highest `seq` it saw ACKed. The server replies with `held`, the `(qid, seq)` pairs it has stored. For each question, the client resends its latest answer if the server's sequence for that question is lower or absent. A global sequence watermark cannot establish that every question is held. The server closes any older connection for the same session.
 
 ## 7. Overload behaviour
 
 - When overloaded the server replies `BUSY {retry_after_ms}`. The client waits at least that long, adds random jitter, and doubles its backoff on repeated BUSY.
-- Priority rule: **SUBMIT and RESUME are never shed. New LOGINs are shed first.**
+- Priority rule: **SUBMIT and RESUME bypass session request throttling.** Hard connection and persistence-queue bounds still apply; an overloaded durable write receives BUSY and must be retried. A final ACK is never issued before the durable commit.
 
 ## 8. Liveness
 

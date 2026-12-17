@@ -166,6 +166,8 @@ def summarize(records: list[dict[str, Any]], wall_s: float) -> dict[str, Any]:
     }
     for name in ("connect_ms", "login_ms", "paper_ms", "submit_ms"):
         out[name] = _pcts(col(name, records))
+    out["save_ms"] = _pcts([v for r in records
+                            for v in r.get("latencies_ms", {}).get("save", [])])
     out["jain_submit"] = jain_index(col("submit_ms", records))
     out["jain_login"] = jain_index(col("login_ms", records))
     out["per_group"] = {}
@@ -194,6 +196,11 @@ def write_results(out_dir: Path, records: list[dict[str, Any]], summary: dict[st
         for r in records:
             w.writerow([";".join(r[c]) if c == "errors" else r[c] for c in cols])
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    with (out_dir / "requests.jsonl").open("w", encoding="utf-8") as stream:
+        for rec in records:
+            stream.write(json.dumps({"student_id": rec["student_id"],
+                                     "latencies_ms": rec.get("latencies_ms", {}),
+                                     "errors": rec.get("errors", [])}) + "\n")
 
 
 def env_snapshot() -> str:

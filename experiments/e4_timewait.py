@@ -31,18 +31,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import protocol  # noqa: E402
 
 
-def count_time_wait_sockets() -> int:
-    """Count local TIME_WAIT sockets via `ss -tan state time-wait` (Linux)."""
+def snapshot_time_wait_sockets() -> set[str] | None:
+    """Stable local/peer tuples distinguish new sockets from old expirations."""
     try:
-        out = subprocess.check_output(
-            ["ss", "-tan", "state", "time-wait"],
-            text=True,
-            stderr=subprocess.DEVNULL,
+        output = subprocess.check_output(
+            ["ss", "-H", "-tan", "state", "time-wait"],
+            text=True, stderr=subprocess.DEVNULL,
         )
-        lines = [ln for ln in out.splitlines() if ln.strip()]
-        return max(0, len(lines) - 1)
+        return {" ".join(parts[-2:]) for line in output.splitlines()
+                if len(parts := line.split()) >= 4}
     except (FileNotFoundError, subprocess.SubprocessError):
-        return -1
+        return None
+
+
+def count_time_wait_sockets() -> int:
+    sockets = snapshot_time_wait_sockets()
+    return len(sockets) if sockets is not None else -1
+
+
 
 
 async def _rpc(
@@ -183,7 +189,8 @@ async def run_e4(
     n_clients: int,
     requests_per_client: int,
 ) -> dict[str, Any]:
-    tw_before = count_time_wait_sockets()
+    before = snapshot_time_wait_sockets()
+    tw_before = len(before) if before is not None else -1
     t0 = time.monotonic()
 
     worker_fn = _run_persistent_worker if mode == "persistent" else _run_short_lived_worker
@@ -192,7 +199,9 @@ async def run_e4(
     )
 
     elapsed_s = max(0.001, time.monotonic() - t0)
-    tw_after = count_time_wait_sockets()
+    await asyncio.sleep(0.2)  # allow the final FIN exchange to settle
+    after = snapshot_time_wait_sockets()
+    tw_after = len(after) if after is not None else -1
 
     total_ok = sum(r["ok"] for r in results)
     total_eaddr = sum(r["eaddrnotavail"] for r in results)
@@ -218,6 +227,16 @@ async def run_e4(
         "p50_ms": pct(all_lats, 50),
         "p95_ms": pct(all_lats, 95),
         "p99_ms": pct(all_lats, 99),
+        "clients": [{"client": i, **r} for i, r in enumerate(results)],
+        "time_wait_snapshot_before": sorted(before) if before is not None else None,
+        "time_wait_snapshot_after": sorted(after) if after is not None else None,
+        "new_time_wait_sockets": (
+            len(after - before) if before is not None and after is not None else -1
+        ),
+        "expired_time_wait_sockets": (
+            len(before - after) if before is not None and after is not None else -1
+        ),
+        "time_wait_settle_s": 0.2,
         "time_wait_before": tw_before,
         "time_wait_after": tw_after,
         "time_wait_delta": (tw_after - tw_before) if (tw_before >= 0 and tw_after >= 0) else -1,

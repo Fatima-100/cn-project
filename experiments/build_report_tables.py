@@ -10,7 +10,12 @@ import argparse
 import json
 import math
 import statistics
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from experiments.process import aggregate, write_tables  # noqa: E402
 
 T_95 = {2: 12.706, 3: 4.303, 4: 3.182, 5: 2.776}
 
@@ -123,11 +128,30 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Build report Markdown tables from evidence/")
     ap.add_argument("--dir", default="evidence")
     ap.add_argument("--out", default="report/generated/tables.md")
+    ap.add_argument("--root", default=None,
+                    help="Generate current E1-E8 tables from run directories")
     args = ap.parse_args()
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(build_tables(Path(args.dir)), encoding="utf-8")
+    if args.root:
+        pieces = ["# Current experiment tables", "",
+                  "Missing experiments are NOT MEASURED, not successful zero-latency runs.", ""]
+        for exp in sorted(Path(args.root).glob("E*")):
+            if not exp.is_dir():
+                continue
+            data = aggregate(exp)
+            if not data:
+                pieces.extend([f"## {exp.name}", "NOT MEASURED", ""])
+                continue
+            metrics = sorted({m for cfg in data.values() for m in cfg
+                              if not m.startswith("config.")})
+            write_tables(data, exp / "_processed", metrics)
+            pieces.extend([f"## {exp.name}",
+                           (exp / "_processed/aggregate.md").read_text(encoding="utf-8")])
+        out.write_text("\n".join(pieces), encoding="utf-8")
+    else:
+        out.write_text(build_tables(Path(args.dir)), encoding="utf-8")
     print(f"Wrote generated tables -> {out}")
 
 

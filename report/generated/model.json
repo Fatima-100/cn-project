@@ -1,0 +1,48 @@
+{
+  "inputs": {
+    "benchmark": "data/fsync_bench.json",
+    "service_rate_per_s": 471.9875395289564,
+    "scope": "Historical Windows fsync benchmark; not assumed Linux capacity",
+    "captured_port_range": [
+      32768,
+      60999
+    ],
+    "port_range_source": "results/E2_burst_10s/e2_burst_10s/1/evidence/env_snapshot.txt"
+  },
+  "steady_save": {
+    "arrival_per_s": 66.66666666666667,
+    "service_per_s": 471.9875395289564,
+    "rho": 0.1412466666666667,
+    "stable": true,
+    "mean_response_ms": 2.4671811074969145
+  },
+  "deadline_submit": {
+    "arrival_per_s": 400.0,
+    "service_per_s": 471.9875395289564,
+    "rho": 0.84748,
+    "stable": true,
+    "mean_response_ms": 13.891292945187523
+  },
+  "overlap_save_and_submit": {
+    "arrival_per_s": 466.6666666666667,
+    "service_per_s": 471.9875395289564,
+    "rho": 0.9887266666666668,
+    "stable": true,
+    "mean_response_ms": 187.93908929627617
+  },
+  "syn_queue_mean_assuming_35ms": 7.000000000000001,
+  "accept_queue_stall_limit_128_s": 0.64,
+  "short_burst_timewait_400_per_s_for_5s": 2000,
+  "port_budget": 28232,
+  "port_rate_limit_60s_no_reuse_per_tuple": 470.53333333333336,
+  "e4_expected_timewait_including_login_connections": 3100,
+  "e4_measured_timewait_mean": 3097.2,
+  "initial_syn_loss_model": {
+    "p": 0.02,
+    "first_rto_s": 1,
+    "expected_additional_delay_s": 0.020833333333333336,
+    "assumptions": "Independent SYN loss each attempt, unbounded doubling, p<0.5; not a measured combined SYN/SYN-ACK loss model"
+  },
+  "keepalive_worst_case_approx_s": 90,
+  "request_occupancy_comparison": "NOT MEASURED: requires same-window mean latency and observed queue/in-flight samples; no median substitution"
+}

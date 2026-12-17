@@ -101,7 +101,7 @@ def main() -> None:
             protocol.encode("SAVE", {"session": tok, "seq": 6, "qid": "Q6", "answer": "C"})
         )
         server.kill()
-        print("    server process killed. No shutdown hook ran, nothing was flushed.")
+        print("    server process killed. No shutdown hook ran; no additional shutdown flush.")
         for name, (c, _) in students.items():
             try:
                 c.request("HEARTBEAT", session=students[name][1])

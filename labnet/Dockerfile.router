@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY labnet/router_entrypoint.sh /usr/local/bin/router_entrypoint.sh
 COPY labnet/apply_profile.sh /usr/local/bin/apply_profile.sh
 COPY labnet/verify_profile.sh /usr/local/bin/verify_profile.sh
+COPY labnet /app/labnet
 RUN chmod +x /usr/local/bin/*.sh
 
 ENTRYPOINT ["/usr/local/bin/router_entrypoint.sh"]

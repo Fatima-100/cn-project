@@ -34,6 +34,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -90,46 +91,90 @@ async def _client(
     saves: int,
     nodelay: bool,
     out: dict[str, Any],
+    run_id: str = "",
+    rng_seed: int = 0,
+    ready_queue: asyncio.Queue | None = None,
+    spike_signal: asyncio.Future | None = None,
 ) -> None:
     rec: dict[str, Any] = {"client": idx, "submit_offset_s": submit_offset, "ok": False}
     out[idx] = rec
+    jitter = random.Random(rng_seed)
+    writer = None
+    ready_sent = False
     try:
         await asyncio.sleep(login_delay)
-        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=30)
+        rec["connect_retries"] = 0
+        for attempt in range(8):
+            try:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(host, port), timeout=10
+                )
+                break
+            except (OSError, TimeoutError):
+                if attempt == 7:
+                    raise
+                rec["connect_retries"] += 1
+                await asyncio.sleep(jitter.uniform(0.05, min(2.0, 0.1 * 2**attempt)))
         sock = writer.get_extra_info("socket")
         if sock is not None:
             import socket as _s
 
             sock.setsockopt(_s.IPPROTO_TCP, _s.TCP_NODELAY, 1 if nodelay else 0)
         conn = _Conn(reader, writer)
-        reply = await conn.request("LOGIN", student_id=f"S{idx:04d}", credential="pw")
-        busy = 0
-        while reply["type"] == "BUSY":
-            busy += 1
-            await asyncio.sleep(reply.get("retry_after_ms", 500) / 1000 * random.uniform(1, 1.5))
-            reply = await conn.request("LOGIN", student_id=f"S{idx:04d}", credential="pw")
-        rec["busy"] = busy
+        student_id = f"{run_id}-S{idx:04d}" if run_id else f"S{idx:04d}"
+        rec["busy"] = 0
+
+        async def request(kind: str, **fields: Any) -> dict:
+            for _ in range(8):
+                response = await conn.request(kind, **fields)
+                if response.get("type") != "BUSY":
+                    return response
+                rec["busy"] += 1
+                delay = response.get("retry_after_ms", 500) / 1000
+                await asyncio.sleep(max(0.05, delay) * jitter.uniform(1, 1.5))
+            raise TimeoutError(f"{kind} exceeded bounded BUSY retry budget")
+
+        reply = await request("LOGIN", student_id=student_id, credential="pw")
         token = reply["session"]
         save_ms: list[float] = []
         for q in range(1, saves + 1):
             t0 = time.perf_counter()
-            ack = await conn.request("SAVE", session=token, seq=q, qid=f"Q{q}", answer="A")
-            if ack["type"] != "ACK":
+            ack = await request("SAVE", session=token, seq=q, qid=f"Q{q}", answer="A")
+            if ack["type"] != "ACK" or ack.get("seq") != q:
                 raise RuntimeError(f"SAVE failed: {ack}")
             save_ms.append((time.perf_counter() - t0) * 1000)
         rec["save_ms_mean"] = statistics.mean(save_ms) if save_ms else 0.0
+        rec["save_ms"] = save_ms
+        rec["ready"] = True
+        if ready_queue is not None:
+            ready_queue.put_nowait(idx)
+            ready_sent = True
+        if spike_signal is not None:
+            spike_at = await spike_signal
 
         loop = asyncio.get_running_loop()
         await asyncio.sleep(max(0.0, spike_at + submit_offset - loop.time()))
+        rec["actual_submit_offset_s"] = loop.time() - spike_at
         t0 = time.perf_counter()
-        final = await conn.request("SUBMIT", session=token, seq=saves + 1)
+        final = await request("SUBMIT", session=token, seq=saves + 1)
         rec["submit_ms"] = (time.perf_counter() - t0) * 1000
-        rec["ok"] = final.get("type") == "ACK" and final.get("final") is True
+        rec["ack_offset_s"] = loop.time() - spike_at
+        rec["ok"] = (final.get("type") == "ACK" and final.get("final") is True
+                     and final.get("seq") == saves + 1)
         if not rec["ok"]:
             rec["error"] = str(final)
         writer.close()
     except Exception as exc:  # noqa: BLE001
         rec["error"] = repr(exc)
+    finally:
+        if ready_queue is not None and not ready_sent:
+            ready_queue.put_nowait(idx)
+        if writer is not None:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
 
 
 async def run_spike(
@@ -141,24 +186,51 @@ async def run_spike(
     saves = int(cfg.get("saves_per_client", 3))
     loop = asyncio.get_running_loop()
     spike_at = loop.time() + arrival_s + 2.0
+    setup_started = loop.time()
+    ready_queue: asyncio.Queue = asyncio.Queue()
+    spike_signal = loop.create_future()
     out: dict[int, dict[str, Any]] = {}
+    run_id = str(cfg.get("run_id") or f"e3-{seed}-{uuid.uuid4().hex[:12]}")
     tasks = [
         asyncio.create_task(
             _client(
                 i, host, port, rng.uniform(0, arrival_s), spike_at,
-                rng.uniform(0, spike_s), saves, nodelay, out,
+                rng.uniform(0, spike_s), saves, nodelay, out, run_id, seed * 100003 + i,
+                ready_queue, spike_signal,
             )
         )
         for i in range(1, n + 1)
     ]
-    await asyncio.gather(*tasks)
+    try:
+        for _ in range(n):
+            await asyncio.wait_for(ready_queue.get(), timeout=300)
+        setup_s = loop.time() - setup_started
+        # End-of-exam burst begins only after preparation has finished. Failed
+        # preparations remain failures and cannot masquerade as participants.
+        spike_signal.set_result(loop.time() + 1)
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     ok = [r for r in out.values() if r.get("ok")]
     lat = sorted(r["submit_ms"] for r in ok)
+    save_lat = sorted(value for r in out.values() for value in r.get("save_ms", []))
     return {
+        "run_id": run_id,
         "n_clients": n,
         "completed": len(ok),
         "failed": n - len(ok),
+        "setup_s": setup_s,
+        "ready_clients": sum(bool(r.get("ready")) for r in out.values()),
+        "submission_attempts": sum("actual_submit_offset_s" in r for r in out.values()),
+        "save_ms": {
+            "mean": statistics.mean(save_lat) if save_lat else 0.0,
+            "p95": percentile(save_lat, 95), "p99": percentile(save_lat, 99),
+            "count": len(save_lat),
+        },
         "submit_ms": {
             "mean": statistics.mean(lat) if lat else 0.0,
             "p50": percentile(lat, 50),
@@ -168,6 +240,10 @@ async def run_spike(
         },
         "jain_index": jain_index(lat),
         "busy_responses": sum(r.get("busy", 0) for r in out.values()),
+        "connect_retries": sum(r.get("connect_retries", 0) for r in out.values()),
+        "late_submissions": sum(r.get("actual_submit_offset_s", 0) > spike_s
+                                for r in out.values()),
+        "last_ack_offset_s": max((r.get("ack_offset_s", 0) for r in ok), default=None),
         "first_errors": [r["error"] for r in out.values() if r.get("error")][:5],
         "per_client": [out[i] for i in sorted(out)],
     }
@@ -197,7 +273,7 @@ class InprocServer:
                 int(self.flush.get("window_ms", 10)),
                 int(self.flush.get("max_batch", 100)),
             )
-            sessions = SessionManager()
+            sessions = SessionManager(db_path=str(self.workdir / "e3.sessions"))
             big = 1_000_000
             limits = AdmissionController(
                 LimitsConfig(
@@ -223,8 +299,13 @@ class InprocServer:
         server, store, sessions = self._parts
         asyncio.run_coroutine_threadsafe(server.stop(), self._loop).result(timeout=30)
         store.close()
+        sessions.close()
+        asyncio.run_coroutine_threadsafe(
+            self._loop.shutdown_default_executor(), self._loop
+        ).result(timeout=30)
         self._loop.call_soon_threadsafe(self._loop.stop)
         self._thread.join(timeout=10)
+        self._loop.close()
 
 
 def _free_port() -> int:
@@ -241,7 +322,11 @@ def write_outputs(
     out_dir.mkdir(parents=True, exist_ok=True)
     per_client = summary.pop("per_client")
     result = {"config_name": label, "seed": seed, "config": cfg, **summary}
+    (out_dir / "clients.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in per_client) + "\n", encoding="utf-8"
+    )
     (out_dir / "results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    (out_dir / "summary.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     (out_dir / "config.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
     with (out_dir / "latencies.csv").open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)

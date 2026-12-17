@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Task A5: Evidence capture tooling.
-# Samples ss -s, ss -ti, nstat, /proc/net/sockstat, pidstat, FD count, TIME_WAIT count,
+# Samples ss -s, ss -tim, nstat, /proc/net/sockstat, pidstat, FD count, TIME_WAIT count,
 # and optionally starts/stops tcpdump pcap capture.
 #
 # Usage:
@@ -12,6 +12,7 @@ ACTION="${1:-}"
 OUT_DIR="${2:-}"
 SERVER_PID="${3:-}"
 PCAP_IFACE="${4:-any}"
+TCP_PORT="${5:-9000}"
 
 if [[ -z "${ACTION}" || -z "${OUT_DIR}" ]]; then
     echo "Usage: $0 <start|stop> <output_dir> [server_pid] [pcap_iface]" >&2
@@ -43,7 +44,7 @@ case "${ACTION}" in
 
                 {
                     echo "=== ${TS} ==="
-                    ss -ti 2>/dev/null | head -n 200 || true
+                    ss -tim 2>/dev/null | head -n 200 || true
                 } >> "${OUT_DIR}/ss_ti.log"
 
                 {
@@ -82,7 +83,9 @@ case "${ACTION}" in
 
         # Optional tcpdump pcap capture
         if command -v tcpdump >/dev/null 2>&1; then
-            tcpdump -i "${PCAP_IFACE}" -s 128 -w "${OUT_DIR}/capture.pcap" "tcp port 9000" >/dev/null 2>&1 &
+            FILTER="tcp port ${TCP_PORT}"
+            [[ "${TCP_PORT}" == "any" ]] && FILTER="tcp"
+            tcpdump -i "${PCAP_IFACE}" -s 128 -w "${OUT_DIR}/capture.pcap" "${FILTER}" >"${OUT_DIR}/tcpdump.log" 2>&1 &
             echo $! >> "${PID_FILE}"
         fi
 
@@ -93,6 +96,17 @@ case "${ACTION}" in
             while read -r pid; do
                 [[ -n "${pid}" ]] && kill "${pid}" 2>/dev/null || true
             done < "${PID_FILE}"
+            # tcpdump must flush and all samplers must stop before artifact hashes.
+            for _ in {1..100}; do
+                RUNNING=0
+                while read -r pid; do
+                    STATE=$(ps -o stat= -p "${pid}" 2>/dev/null || true)
+                    [[ -n "${STATE}" && "${STATE}" != Z* ]] && RUNNING=1
+                done < "${PID_FILE}"
+                [[ "${RUNNING}" == 0 ]] && break
+                sleep 0.1
+            done
+            [[ "${RUNNING}" == 0 ]] || { echo "Capture processes failed to stop" >&2; exit 1; }
             rm -f "${PID_FILE}"
         fi
         echo "[capture] Stopped evidence samplers for ${OUT_DIR}"

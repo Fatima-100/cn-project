@@ -50,9 +50,10 @@ sys.path.insert(0, str(ROOT))
 
 SERVERS = {
     "v1_threaded": "server_threaded.py",
+    "v2_pool": "server_pool.py",
     "v3_async": "server_async.py",
 }
-SHORT = {"v1": "v1_threaded", "v3": "v3_async"}
+SHORT = {"v1": "v1_threaded", "v2": "v2_pool", "v3": "v3_async"}
 EXP = "E1_concurrency"
 DEFAULT_CONFIG = ROOT / "experiments" / "configs" / "e1_concurrency.yaml"
 
@@ -63,8 +64,12 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def start_server(script: str, port: int, cwd: str) -> subprocess.Popen:
+def start_server(
+    script: str, port: int, cwd: str, metrics_dir: Path | None = None
+) -> subprocess.Popen:
     env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    if metrics_dir is not None:
+        env["METRICS_DIR"] = str(metrics_dir)
     proc = subprocess.Popen(
         [sys.executable, str(ROOT / script), "--host", "127.0.0.1", "--port", str(port)],
         cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -130,7 +135,7 @@ def run_one(server: str, n: int, seed: int, cfg: dict[str, Any], workers: int, o
     cfg = {**cfg, "n_clients": n, "server_model": server}
     port = free_port()
     with tempfile.TemporaryDirectory(prefix="e1_") as tmp:
-        proc = start_server(SERVERS[server], port, tmp)
+        proc = start_server(SERVERS[server], port, tmp, out / "server_metrics")
         sampler = ServerSampler(proc.pid)
         sampler.start()
         cfg_path = Path(tmp) / "scenario.yaml"
@@ -158,6 +163,7 @@ def run_one(server: str, n: int, seed: int, cfg: dict[str, Any], workers: int, o
         return {"ok": 0, "failed": n, "error": True}
     summary = json.loads(summary_file.read_text(encoding="utf-8"))
     summary["server"] = sampler.stats()
+    (out / "server_resources.json").write_text(json.dumps(sampler.samples, indent=2))
     summary["n_clients"] = n
     summary_file.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
@@ -176,6 +182,7 @@ def main() -> None:
     ap.add_argument("--quick", action="store_true", help="sizes 50 100, seeds 1 2")
     ap.add_argument("--results", default=str(ROOT / "results" / EXP))
     ap.add_argument("--process-only", action="store_true")
+    ap.add_argument("--no-process", action="store_true", help="Aggregate once after the campaign")
     a = ap.parse_args()
     if a.quick:
         a.sizes, a.seeds = [50, 100], [1, 2]
@@ -208,6 +215,9 @@ def main() -> None:
                     s = run_one(server, n, seed, cfg, a.workers, out)
                     print(f"[{done}/{total}] {server} n={n} seed={seed}: ok={s.get('ok')} "
                           f"failed={s.get('failed')} ({time.monotonic() - t0:.0f}s)", flush=True)
+
+    if a.no_process:
+        return
 
     from experiments.process import main as process_main
 

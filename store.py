@@ -59,12 +59,15 @@ def _complete_future(future: Future[None], error: BaseException | None = None) -
 class AnswerStore:
     """Durable SQLite-WAL store supporting per-save and group-commit flush policies."""
 
-    def __init__(self, db_path: str) -> None:
+    def __init__(self, db_path: str, *, max_pending: int = 1024) -> None:
+        if max_pending < 1:
+            raise ValueError("max_pending must be positive")
         self.db_path = db_path
         self._mode: FlushMode = "group"
         self._window_s = 0.010
         self._max_batch = 100
-        self._queue: queue.Queue[Any] = queue.Queue()
+        self._queue: queue.Queue[Any] = queue.Queue(maxsize=max_pending)
+        self._lifecycle_lock = threading.Lock()
         self._closed = False
         self._ready = threading.Event()
         self._init_error: BaseException | None = None
@@ -175,10 +178,14 @@ class AnswerStore:
         """Current number of queued write operations awaiting commit."""
         return self._queue.qsize()
     def _enqueue(self, kind: str, args: tuple[Any, ...]) -> Future[None]:
-        if self._closed:
-            raise RuntimeError("AnswerStore is closed")
-        future: Future[None] = Future()
-        self._queue.put((kind, args, future))
+        with self._lifecycle_lock:
+            if self._closed:
+                raise RuntimeError("AnswerStore is closed")
+            future: Future[None] = Future()
+            try:
+                self._queue.put_nowait((kind, args, future))
+            except queue.Full as exc:
+                raise QueueFullError("Persistence queue is full; retry the same sequence") from exc
         return future
 
     def save(self, session: str, qid: str, seq: int, answer: str) -> Future[None]:
@@ -225,12 +232,20 @@ class AnswerStore:
             ).fetchone()
         return row is not None
 
+    def submitted_tokens(self) -> list[str]:
+        """Durable finalization ledger used to restore the session-state cache."""
+        with self._read_lock:
+            return [row[0] for row in self._read_db.execute("SELECT session FROM submissions")]
+
     def close(self) -> None:
         """Finish queued writes, stop the writer thread and close the connections."""
-        if self._closed:
-            return
-        self._closed = True
-        self._queue.put(_STOP)
-        self._writer.join()
+        with self._lifecycle_lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._queue.put(_STOP, timeout=30)
+        self._writer.join(timeout=30)
+        if self._writer.is_alive():
+            raise TimeoutError("Store writer did not drain within 30 seconds")
         with self._read_lock:
             self._read_db.close()

@@ -12,7 +12,7 @@ Design goals (Task A6):
 - Per-session token bucket and one-active-connection-per-session after login.
 - Per-student login throttle + loose per-IP login bucket.
 - Pre-login deadline parameter (enforced by server_async.py).
-- Priority rule: NEVER shed SUBMIT or RESUME; shed new LOGIN first with BUSY + retry_after_ms.
+- SUBMIT/RESUME bypass session throttling; finite connection/store caps still apply.
 """
 
 from __future__ import annotations
@@ -214,7 +214,7 @@ class AdmissionController:
         """Admit or throttle an authenticated request using per-session token bucket."""
         msg_upper = msg_type.upper()
 
-        # Priority rule: NEVER shed SUBMIT or RESUME under any circumstances.
+        # Bypass session throttling, not the server's finite connection/store capacity.
         if msg_upper in NEVER_SHED_TYPES:
             return AdmitResult(Decision.ALLOW)
 

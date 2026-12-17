@@ -20,6 +20,7 @@ errors, so the launcher and the results pipeline can aggregate them.
 from __future__ import annotations
 
 import asyncio
+import base64
 import random
 import socket
 import time
@@ -185,6 +186,7 @@ async def run_client(
         SAVE/SUBMIT retried with the same seq is safe (protocol section 5).
         """
         nonlocal conn
+        call_started = time.monotonic()
         for attempt in range(p.max_attempts):
             if conn is None:
                 if not await connect_with_retry(first=False):
@@ -192,8 +194,14 @@ async def run_client(
                 rec.reconnects += 1
                 inc("client_reconnects")
                 if session and not await _resume():
-                    return None
-            t0 = time.monotonic()
+                    # A timed-out RESUME may still have a late reply in flight.
+                    # Discard the stream before another RPC can consume that reply.
+                    conn.close()
+                    conn = None
+                    rec.retries += 1
+                    inc("client_resume_retries")
+                    await asyncio.sleep(_backoff(attempt, p, rng))
+                    continue
             try:
                 assert conn is not None
                 reply = await conn.request(msg_type, p.request_timeout_s, **fields)
@@ -206,7 +214,6 @@ async def run_client(
                 conn = None
                 await asyncio.sleep(_backoff(attempt, p, rng))
                 continue
-            ms = (time.monotonic() - t0) * 1000.0
             if reply.get("type") == "BUSY":
                 rec.busy += 1
                 inc("client_busy")
@@ -214,7 +221,8 @@ async def run_client(
                     _backoff(attempt, p, rng, floor_s=reply.get("retry_after_ms", 0) / 1000.0)
                 )
                 continue
-            obs(kind, ms)
+            elapsed_ms = (time.monotonic() - call_started) * 1000.0
+            obs(kind + ("_error" if reply.get("type") == "ERR" else ""), elapsed_ms)
             return reply
         return None
 
@@ -224,20 +232,24 @@ async def run_client(
             r = await conn.request(
                 "RESUME", p.request_timeout_s, session=session, last_seq=acked_up_to
             )
-        except (OSError, ConnectionError, TimeoutError):
+        except (OSError, ConnectionError, TimeoutError, protocol.ProtocolError):
             return False
         if r.get("type") != "RESUME_OK":
             rec.errors.append(f"RESUME:{r.get('type')}:{r.get('code')}")
             return False
-        held = {int(s) for _q, s in r.get("held", [])}
+        held = {str(q): int(s) for q, s in r.get("held", [])}
         rec.held_after_resume = len(held)
         # Re-send in-flight answers the server does not hold (same seq -> idempotent).
-        for s, (qid, ans) in sorted(answers.items()):
-            if s > acked_up_to and s not in held:
+        latest = {qid: (s, ans) for s, (qid, ans) in sorted(answers.items())}
+        for qid, (s, ans) in latest.items():
+            if held.get(qid, 0) < s:
                 try:
-                    await conn.request(
+                    reply = await conn.request(
                         "SAVE", p.request_timeout_s, session=session, seq=s, qid=qid, answer=ans
                     )
+                    if reply.get("type") != "ACK" or reply.get("seq") != s:
+                        rec.errors.append(f"REPLAY:{reply.get('type')}:{reply.get('code')}")
+                        return False
                 except (OSError, ConnectionError, TimeoutError):
                     return False
         return True
@@ -251,12 +263,16 @@ async def run_client(
     if not reply or reply.get("type") != "LOGIN_OK":
         rec.errors.append(f"LOGIN:{reply}")
         inc("client_failed")
+        if conn is not None:
+            conn.close()
         return rec
     session = reply["session"]
     seq = acked_up_to = int(reply.get("last_seq", 0))
     rec.login_ms = (time.monotonic() - t0) * 1000.0
 
     # ---- paper download (optionally as a slow reader) ----------------------------------
+    paper_complete = False
+    seen_chunks: set[int] = set()
     t0 = time.monotonic()
     assert conn is not None
     try:
@@ -275,11 +291,25 @@ async def run_client(
             if chunk.get("type") != "PAPER_CHUNK":
                 rec.errors.append(f"PAPER:{chunk.get('type')}")
                 break
-            n = chunk["n"]
+            total = chunk["n"]
+            idx = chunk["i"]
+            if (not isinstance(total, int) or isinstance(total, bool) or total < 1
+                    or not isinstance(idx, int) or isinstance(idx, bool)
+                    or idx < 0 or idx >= total or idx in seen_chunks
+                    or (seen_chunks and total != n)):
+                raise protocol.ProtocolError("Inconsistent or duplicate paper chunk")
+            base64.b64decode(chunk["data"], validate=True)
+            seen_chunks.add(idx)
+            n = total
             got += 1
+        paper_complete = got == n and seen_chunks == set(range(n))
+        if not paper_complete:
+            conn.close()
+            conn = None
         rec.paper_ms = (time.monotonic() - t0) * 1000.0
         obs("paper", rec.paper_ms)
-    except (OSError, ConnectionError, TimeoutError) as exc:
+    except (OSError, ConnectionError, TimeoutError, protocol.ProtocolError,
+            ValueError, KeyError, TypeError) as exc:
         rec.errors.append(f"PAPER:{type(exc).__name__}")
         conn.close()
         conn = None
@@ -315,7 +345,7 @@ async def run_client(
             ans = rng.choice("ABCD")
             answers[seq] = (qid, ans)
             r = await call("SAVE", "save", session=session, seq=seq, qid=qid, answer=ans)
-            if r and r.get("type") == "ACK":
+            if r and r.get("type") == "ACK" and r.get("seq") == seq:
                 acked_up_to = max(acked_up_to, seq)
                 rec.saves_acked += 1
             elif r:
@@ -333,10 +363,10 @@ async def run_client(
     seq += 1
     t0 = time.monotonic()
     r = await call("SUBMIT", "submit", session=session, seq=seq)
-    if r and r.get("type") == "ACK" and r.get("final"):
+    if r and r.get("type") == "ACK" and r.get("final") and r.get("seq") == seq:
         rec.submit_ms = (time.monotonic() - t0) * 1000.0
         rec.final_seq = seq
-        if terminal_save_errors == 0:
+        if terminal_save_errors == 0 and paper_complete:
             rec.ok = True
             inc("client_ok")
         else:

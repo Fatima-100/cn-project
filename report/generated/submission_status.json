@@ -1,0 +1,11 @@
+{
+  "pdf": "C:\\Users\\dell\\Downloads\\cn project\\output\\pdf\\final_report.pdf",
+  "local_runs": 20,
+  "missing_lab_checks": 214,
+  "identity": {
+    "git_sha": "91b9e8d7153a203ddc762a3ba85771467771875c",
+    "worktree_dirty": true,
+    "source_sha256": "e1295e79a1adfb06075502207711ec98ebfa29dafc0e7be218b2e0649a4ce41d",
+    "digest_scope": "python-and-runtime-config-v3-canonical-order"
+  }
+}

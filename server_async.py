@@ -62,6 +62,14 @@ class ServerConfig:
     max_per_ip_connections: int = 300
     session_rate_per_sec: float = 5.0
     session_burst: float = 20.0
+    max_pending_writes: int = 1024
+    shutdown_timeout_s: float = 10.0
+    flush_mode: str = "group"
+    group_window_ms: int = 10
+    max_batch: int = 100
+    ip_login_rate: float = 50.0
+    ip_login_burst: float = 200.0
+    retain_ip_slot_after_login: bool = False
 
 
 class _NullMetrics:
@@ -128,6 +136,10 @@ class ExamAsyncServer:
         self.protocol = protocol
         self.session_mgr = session_mgr
         self.store = store
+        reconcile = getattr(session_mgr, "reconcile_submitted", None)
+        submitted = getattr(store, "submitted_tokens", None)
+        if reconcile is not None and submitted is not None:
+            reconcile(submitted())
         self.limits = limits or AdmissionController(
             LimitsConfig(pre_login_timeout_s=self.config.pre_login_timeout_s)
         )
@@ -137,6 +149,7 @@ class ExamAsyncServer:
         self._conn_seq: int = 0
         self._connections: dict[int, asyncio.StreamWriter] = {}
         self._tasks: set[asyncio.Task[None]] = set()
+        self._dispatching: set[asyncio.Task[Any]] = set()
         self._closing = False
 
     @property
@@ -175,12 +188,17 @@ class ExamAsyncServer:
         if self._server is not None:
             self._server.close()
 
-        for writer in list(self._connections.values()):
-            writer.close()
-        for task in list(self._tasks):
+        tasks = set(self._tasks)
+        # Idle readers have no accepted operation to drain. Keep active handlers
+        # alive until their durable write and response have completed.
+        for task in tasks - self._dispatching:
             task.cancel()
-        if self._tasks:
-            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+        if tasks:
+            _, pending = await asyncio.wait(tasks, timeout=self.config.shutdown_timeout_s)
+            self.metrics.inc("shutdown_forced_handlers", len(pending))
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
         if self._server is not None:
             await self._server.wait_closed()
@@ -191,6 +209,9 @@ class ExamAsyncServer:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
+        if self._closing:
+            writer.close()
+            return
         task = asyncio.create_task(self._handle_client(reader, writer))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -291,18 +312,36 @@ class ExamAsyncServer:
                     break
 
                 for msg in messages:
+                    if self._closing:
+                        return
                     t0 = time.monotonic()
-                    bound_session, keep_open = await self._dispatch(
-                        msg=msg,
-                        peer_ip=peer_ip,
-                        conn_id=conn_id,
-                        bound_session=bound_session,
-                        writer=writer,
-                    )
-                    if bound_session is not None and ip_counted:
+                    task = asyncio.current_task()
+                    assert task is not None
+                    self._dispatching.add(task)
+                    self.metrics.gauge("requests_in_flight", len(self._dispatching))
+                    try:
+                        bound_session, keep_open = await self._dispatch(
+                            msg=msg,
+                            peer_ip=peer_ip,
+                            conn_id=conn_id,
+                            bound_session=bound_session,
+                            writer=writer,
+                        )
+                    finally:
+                        self._dispatching.discard(task)
+                        self.metrics.gauge("requests_in_flight", len(self._dispatching))
+                    if (bound_session is not None and ip_counted
+                            and not self.config.retain_ip_slot_after_login):
                         self.limits.release_ip_slot(peer_ip)
                         ip_counted = False
-                    self.metrics.observe("request_latency_ms", (time.monotonic() - t0) * 1000.0)
+                    elapsed_ms = (time.monotonic() - t0) * 1000.0
+                    kind = str(msg.get("type", "")).upper()
+                    known = {v.value for v in protocol_mod.MessageType}
+                    kind = kind.lower() if kind in known else "unknown"
+                    self.metrics.observe("request_latency_ms", elapsed_ms)
+                    self.metrics.observe(f"{kind}_latency_ms", elapsed_ms)
+                    if hasattr(self.store, "queue_depth"):
+                        self.metrics.gauge("store_queue_depth", self.store.queue_depth)
                     if not keep_open:
                         return
         except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
@@ -326,6 +365,11 @@ class ExamAsyncServer:
         if old_writer is not None:
             self.metrics.inc("stale_connections_replaced")
             old_writer.close()
+
+    async def _activate_session(self, token: str) -> None:
+        activate = getattr(self.session_mgr, "activate", None)
+        if activate is not None:
+            await asyncio.to_thread(activate, token)
 
     async def _dispatch(
         self,
@@ -364,8 +408,9 @@ class ExamAsyncServer:
             old_conn = self.limits.bind_session_connection(token, conn_id)
             self._close_stale_connection(old_conn)
 
-            remaining = self.session_mgr.remaining(token)
-            last_seq = max((q for _, q in self.store.held(token)), default=0)
+            remaining = await asyncio.to_thread(self.session_mgr.remaining, token)
+            held = await asyncio.to_thread(self.store.held, token)
+            last_seq = max((q for _, q in held), default=0)
             await self._send(
                 writer,
                 "LOGIN_OK",
@@ -384,7 +429,7 @@ class ExamAsyncServer:
                     {"code": "BAD_REQUEST", "text": "last_seq must be an integer >= 0"},
                 )
                 return bound_session, True
-            if not token or self.session_mgr.lookup(token) is None:
+            if not token or await asyncio.to_thread(self.session_mgr.lookup, token) is None:
                 await self._send(
                     writer, "ERR", {"code": "INVALID_SESSION", "text": "Unknown session"}
                 )
@@ -396,14 +441,14 @@ class ExamAsyncServer:
             self._close_stale_connection(old_conn)
 
             await asyncio.to_thread(self.session_mgr.resume, token, last_seq)
-            held = self.store.held(token)
-            remaining = self.session_mgr.remaining(token)
+            held = await asyncio.to_thread(self.store.held, token)
+            remaining = await asyncio.to_thread(self.session_mgr.remaining, token)
             await self._send(writer, "RESUME_OK", {"held": held, "remaining": remaining})
             return token, True
 
         # All other commands require a valid session token
         token = str(msg.get("session", bound_session or ""))
-        if not token or self.session_mgr.lookup(token) is None:
+        if not token or await asyncio.to_thread(self.session_mgr.lookup, token) is None:
             await self._send(
                 writer, "ERR", {"code": "UNAUTHORIZED", "text": "Valid session required"}
             )
@@ -416,6 +461,7 @@ class ExamAsyncServer:
             return bound_session, True
 
         if msg_type == "GET_PAPER":
+            await self._activate_session(token)
             paper = self.config.paper_bytes
             chunk_sz = self.config.paper_chunk_size
             total = max(1, (len(paper) + chunk_sz - 1) // chunk_sz)
@@ -433,15 +479,16 @@ class ExamAsyncServer:
             return bound_session, True
 
         if msg_type == "SAVE":
-            sess = self.session_mgr.lookup(token)
-            if getattr(sess, "state", None) == "SUBMITTED" or self.store.is_submitted(token):
+            sess = await asyncio.to_thread(self.session_mgr.lookup, token)
+            if (getattr(sess, "state", None) == "SUBMITTED"
+                    or await asyncio.to_thread(self.store.is_submitted, token)):
                 await self._send(
                     writer,
                     "ERR",
                     {"code": "ALREADY_SUBMITTED", "text": "Exam already submitted"},
                 )
                 return bound_session, True
-            if self.session_mgr.remaining(token) <= 0:
+            if await asyncio.to_thread(self.session_mgr.remaining, token) <= 0:
                 await self._send(writer, "ERR", {"code": "TIME_UP", "text": "Exam time is over"})
                 return bound_session, True
 
@@ -461,6 +508,7 @@ class ExamAsyncServer:
                 return bound_session, True
             if hasattr(self.store, "queue_depth"):
                 self.metrics.gauge("store_queue_depth", self.store.queue_depth)
+            await self._activate_session(token)
             try:
                 fut = self.store.save(token, qid, seq, answer)
                 # Durability guarantee: ACK only after store Future completes!
@@ -476,12 +524,13 @@ class ExamAsyncServer:
                 self.metrics.inc("busy_responses")
                 await self._send(writer, "BUSY", {"retry_after_ms": 250})
                 return bound_session, True
-            remaining = self.session_mgr.remaining(token)
+            remaining = await asyncio.to_thread(self.session_mgr.remaining, token)
             await self._send(writer, "ACK", {"seq": seq, "remaining": remaining})
             return bound_session, True
 
         if msg_type == "HEARTBEAT":
-            remaining = self.session_mgr.remaining(token)
+            await self._activate_session(token)
+            remaining = await asyncio.to_thread(self.session_mgr.remaining, token)
             await self._send(writer, "ACK", {"remaining": remaining})
             return bound_session, True
 
@@ -495,10 +544,18 @@ class ExamAsyncServer:
                     {"code": "BAD_REQUEST", "text": "SUBMIT needs integer seq >= 1"},
                 )
                 return bound_session, True
-            fut = self.store.mark_submitted(token, seq)
-            await self._await_store_future(fut)
-            await asyncio.to_thread(self.session_mgr.mark_submitted, token)
-            remaining = self.session_mgr.remaining(token)
+            try:
+                fut = self.store.mark_submitted(token, seq)
+                await self._await_store_future(fut)
+            except QueueFullError:
+                self.metrics.inc("busy_responses")
+                await self._send(writer, "BUSY", {"retry_after_ms": 250})
+                return bound_session, True
+            mark_final = getattr(
+                self.session_mgr, "mark_submitted_after_commit", self.session_mgr.mark_submitted
+            )
+            await asyncio.to_thread(mark_final, token)
+            remaining = await asyncio.to_thread(self.session_mgr.remaining, token)
             await self._send(
                 writer,
                 "ACK",
@@ -530,9 +587,11 @@ async def run_server(
         logger.warning("metrics.py is still a stub; falling back to _NullMetrics")
         metrics_inst = _NullMetrics()
 
+    answer_store = store_mod.AnswerStore(cfg.db_path, max_pending=cfg.max_pending_writes)
+    answer_store.set_flush_mode(cfg.flush_mode, cfg.group_window_ms, cfg.max_batch)
     server = ExamAsyncServer(
         session_mgr=session_mod.SessionManager(db_path=cfg.db_path + ".sessions"),
-        store=store_mod.AnswerStore(cfg.db_path),
+        store=answer_store,
         protocol=protocol_mod,
         limits=AdmissionController(
             LimitsConfig(
@@ -540,6 +599,8 @@ async def run_server(
                 max_per_ip_connections=cfg.max_per_ip_connections,
                 session_rate_per_sec=cfg.session_rate_per_sec,
                 session_burst=cfg.session_burst,
+                ip_login_rate_per_sec=cfg.ip_login_rate,
+                ip_login_burst=cfg.ip_login_burst,
             )
         ),
         metrics=metrics_inst,
@@ -590,6 +651,16 @@ def _parse_args() -> ServerConfig:
     parser.add_argument("--max-per-ip", type=int, default=300)
     parser.add_argument("--session-rate", type=float, default=5.0)
     parser.add_argument("--session-burst", type=float, default=20.0)
+    parser.add_argument("--max-pending-writes", type=int, default=1024)
+    parser.add_argument("--shutdown-timeout", type=float, default=10.0)
+    parser.add_argument("--pre-login-timeout", type=float, default=10.0)
+    parser.add_argument("--flush-mode", choices=["group", "per_save"], default="group")
+    parser.add_argument("--group-window-ms", type=int, default=10)
+    parser.add_argument("--max-batch", type=int, default=100)
+    parser.add_argument("--ip-login-rate", type=float, default=50.0)
+    parser.add_argument("--ip-login-burst", type=float, default=200.0)
+    parser.add_argument("--retain-ip-slot", action="store_true",
+                        help="Strict per-IP comparison baseline; normally leave disabled")
     args = parser.parse_args()
     return ServerConfig(
         host=args.host,
@@ -606,6 +677,15 @@ def _parse_args() -> ServerConfig:
         max_per_ip_connections=args.max_per_ip,
         session_rate_per_sec=args.session_rate,
         session_burst=args.session_burst,
+        max_pending_writes=args.max_pending_writes,
+        shutdown_timeout_s=args.shutdown_timeout,
+        pre_login_timeout_s=args.pre_login_timeout,
+        flush_mode=args.flush_mode,
+        group_window_ms=args.group_window_ms,
+        max_batch=args.max_batch,
+        ip_login_rate=args.ip_login_rate,
+        ip_login_burst=args.ip_login_burst,
+        retain_ip_slot_after_login=args.retain_ip_slot,
     )
 
 

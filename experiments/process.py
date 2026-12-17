@@ -39,6 +39,7 @@ T95 = {
 DEFAULT_METRICS = [
     "ok", "failed", "retries", "busy", "login_ms.p95", "login_ms.p99", "submit_ms.p95",
     "submit_ms.p99", "jain_submit", "wall_s",
+    "save_ms.p99",
 ]
 
 
@@ -85,6 +86,8 @@ def load_config_dir(cfg_dir: Path) -> dict[str, list[float]]:
     per_metric: dict[str, list[float]] = {}
     for seed_dir in sorted(p for p in cfg_dir.iterdir() if p.is_dir()):
         f = seed_dir / "summary.json"
+        if not f.exists():
+            f = seed_dir / "results.json"
         if not f.exists():
             continue
         for k, v in flatten(json.loads(f.read_text(encoding="utf-8"))).items():

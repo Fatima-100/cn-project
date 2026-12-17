@@ -1,0 +1,14 @@
+{
+  "tests": 447,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "passed": 447,
+  "junit": "results/verification/tests.xml",
+  "identity": {
+    "git_sha": "91b9e8d7153a203ddc762a3ba85771467771875c",
+    "worktree_dirty": true,
+    "source_sha256": "edfc1e15dd00952043c0d5280f3d71e7375bf0d41b7c5eb4c6e727589876bb4d",
+    "digest_scope": "python-and-runtime-config-v4-relative-pruning"
+  }
+}

@@ -11,8 +11,13 @@ import argparse
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from experiments.evidence import validate_suite  # noqa: E402
 
 
 def sha256_file(path: Path) -> str:
@@ -35,7 +40,7 @@ def current_git_sha() -> str:
 def build_manifest(evidence_dir: Path, manifest_path: Path) -> dict[str, Any]:
     entries: list[dict[str, Any]] = []
     sha = current_git_sha()
-    for p in sorted(evidence_dir.iterdir()):
+    for p in sorted(evidence_dir.rglob("*")):
         if not p.is_file() or p.resolve() == manifest_path.resolve():
             continue
         entries.append(
@@ -43,7 +48,7 @@ def build_manifest(evidence_dir: Path, manifest_path: Path) -> dict[str, Any]:
                 "path": p.as_posix(),
                 "size_bytes": p.stat().st_size,
                 "sha256": sha256_file(p),
-                "git_sha": sha,
+                "archived_at_git_sha": sha,
             }
         )
     manifest = {
@@ -99,6 +104,10 @@ def main() -> None:
     ap.add_argument("--dir", default="evidence")
     ap.add_argument("--manifest", default="evidence/manifest.json")
     ap.add_argument("--require-5-seeds", nargs="*", default=[])
+    ap.add_argument("--root", default="results/current")
+    ap.add_argument("--integrity-only", action="store_true",
+                    help="Check historical archive hashes only, NOT experiment completeness")
+    ap.add_argument("--report", default="report/generated/coverage.json")
     args = ap.parse_args()
 
     manifest_path = Path(args.manifest)
@@ -108,11 +117,20 @@ def main() -> None:
         return
 
     errs = validate_manifest(manifest_path, required_prefixes=args.require_5_seeds)
+    if not args.integrity_only:
+        errs.extend(validate_suite(Path(args.root)))
+    report = Path(args.report)
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps({"complete": not errs, "integrity_only": args.integrity_only,
+                                  "root": args.root, "errors": errs}, indent=2), encoding="utf-8")
     if errs:
-        for e in errs:
+        for e in errs[:25]:
             print(f"[FAIL] {e}")
+        if len(errs) > 25:
+            print(f"... {len(errs)} total failures; full details: {report}")
         raise SystemExit(1)
-    print(f"[OK] Validated {manifest_path} cleanly.")
+    scope = "archive integrity only" if args.integrity_only else "full required experiment matrix"
+    print(f"[OK] Validated {scope}: {manifest_path}.")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,12 @@
+{
+  "passed": 438,
+  "failures": 0,
+  "errors": 0,
+  "junit": "results/verification/tests.xml",
+  "identity": {
+    "git_sha": "91b9e8d7153a203ddc762a3ba85771467771875c",
+    "worktree_dirty": true,
+    "source_sha256": "f27e373352a75d8fa9ed7dd6bc7c8af6667baeacf353c491785840cb85be644a",
+    "digest_scope": "python-and-runtime-config-v3-canonical-order"
+  }
+}

@@ -24,7 +24,7 @@ import secrets
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any
 
@@ -93,12 +93,16 @@ class SessionManager:
         """Save one session row (caller holds the lock)."""
         if self._db is None:
             return
-        self._db.execute(
-            "INSERT OR REPLACE INTO sessions (token, student_id, deadline_epoch, state) "
-            "VALUES (?, ?, ?, ?)",
-            (session.token, session.student_id, session.deadline_epoch, str(session.state)),
-        )
-        self._db.commit()
+        try:
+            self._db.execute(
+                "INSERT OR REPLACE INTO sessions (token, student_id, deadline_epoch, state) "
+                "VALUES (?, ?, ?, ?)",
+                (session.token, session.student_id, session.deadline_epoch, str(session.state)),
+            )
+            self._db.commit()
+        except BaseException:
+            self._db.rollback()
+            raise
 
     # ---------------------------------------------------------------- public API
     def create(self, student_id: str) -> Session:
@@ -115,9 +119,9 @@ class SessionManager:
                 deadline_epoch=time.time() + self.duration_s,
                 deadline_monotonic=time.monotonic() + self.duration_s,
             )
+            self._persist(session)
             self._by_token[token] = session
             self._by_student[student_id] = token
-            self._persist(session)
             return session
 
     def lookup(self, token: str) -> Session | None:
@@ -126,11 +130,17 @@ class SessionManager:
 
     def resume(self, token: str, last_seq: int) -> dict[str, Any]:
         with self._lock:
-            session = self._by_token[token]  # KeyError for an unknown token
-            if session.state == SessionState.NEW:
-                session.state = SessionState.ACTIVE
-                self._persist(session)
+            self.activate(token)
+            session = self._by_token[token]
             return {"token": token, "last_seq": last_seq, "state": str(session.state)}
+
+    def activate(self, token: str) -> None:
+        with self._lock:
+            session = self._by_token[token]
+            if session.state == SessionState.NEW:
+                updated = replace(session, state=SessionState.ACTIVE)
+                self._persist(updated)
+                session.state = updated.state
 
     def remaining(self, token: str) -> float:
         """Return remaining exam seconds using monotonic clock at runtime."""
@@ -143,8 +153,25 @@ class SessionManager:
         with self._lock:
             session = self._by_token[token]
             if session.state != SessionState.SUBMITTED:
-                session.state = SessionState.SUBMITTED
-                self._persist(session)
+                updated = replace(session, state=SessionState.SUBMITTED)
+                self._persist(updated)
+                session.state = updated.state
+
+    def mark_submitted_after_commit(self, token: str) -> None:
+        """Cache final state only AFTER the durable AnswerStore submission commit.
+
+        The submission ledger is authoritative and is reconciled at server startup.
+        This avoids a second fsync without weakening the durable final ACK.
+        """
+        with self._lock:
+            self._by_token[token].state = SessionState.SUBMITTED
+
+    def reconcile_submitted(self, tokens: list[str]) -> None:
+        """Restore cached final states from the durable submission ledger."""
+        with self._lock:
+            for token in tokens:
+                if token in self._by_token:
+                    self._by_token[token].state = SessionState.SUBMITTED
 
     def close(self) -> None:
         with self._lock:

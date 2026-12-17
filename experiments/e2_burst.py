@@ -53,6 +53,7 @@ async def _single_connect(
         await asyncio.sleep(delay_s)
 
     t0 = time.monotonic()
+    writer = None
     try:
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(host, port),
@@ -112,6 +113,13 @@ async def _single_connect(
             "outcome": f"oserror_{exc.errno}",
             "bucket": "error",
         }
+    finally:
+        if writer is not None:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
 
 
 async def run_burst(
@@ -126,10 +134,32 @@ async def run_burst(
 ) -> list[dict[str, Any]]:
     rng = random.Random(seed)
     delays = sorted(rng.uniform(0.0, arrival_s) for _ in range(n_clients))
-    tasks = [
-        asyncio.create_task(
-            _single_connect(host, port, d, timeout_s, hold_s, idx, send_login)
+
+    async def retrying(idx: int, delay: float) -> dict[str, Any]:
+        await asyncio.sleep(delay)
+        started = time.monotonic()
+        history = []
+        jitter = random.Random(seed * 100003 + idx)
+        for attempt in range(4):
+            record = await _single_connect(
+                host, port, 0, timeout_s, hold_s, idx, send_login
+            )
+            history.append(record["outcome"])
+            if record["outcome"] == "ok":
+                break
+            if attempt < 3:
+                await asyncio.sleep(jitter.uniform(0.05, min(2.0, 0.25 * 2 ** attempt)))
+        record["attempts"] = len(history)
+        record["attempt_outcomes"] = "|".join(history)
+        # Exclude the deliberate connection hold after the successful LOGIN.
+        record["completion_ms"] = round(
+            (time.monotonic() - started - (hold_s if record["outcome"] == "ok" else 0)) * 1000,
+            3,
         )
+        return record
+
+    tasks = [
+        asyncio.create_task(retrying(idx, d))
         for idx, d in enumerate(delays)
     ]
     return list(await asyncio.gather(*tasks))
@@ -139,7 +169,10 @@ def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
     ok_recs = [r for r in records if r["outcome"] == "ok"]
     ok_conn = sorted(float(r["connect_ms"]) for r in ok_recs)
     ok_login = sorted(float(r.get("login_ms", 0.0)) for r in ok_recs)
-    ok_total = sorted(float(r["connect_ms"]) + float(r.get("login_ms", 0.0)) for r in ok_recs)
+    ok_total = sorted(
+        float(r.get("completion_ms", float(r["connect_ms"]) + float(r.get("login_ms", 0))))
+        for r in ok_recs
+    )
     buckets: dict[str, int] = {}
     outcomes: dict[str, int] = {}
     for r in records:
@@ -173,6 +206,8 @@ def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
         "ok": len(ok_recs),
         "login_ok": len(ok_recs),
         "failed": len(records) - len(ok_recs),
+        "connection_attempts": sum(r.get("attempts", 1) for r in records),
+        "recovered_clients": sum(r.get("attempts", 1) > 1 for r in ok_recs),
         "mean_ms": conn_s["mean"],
         "p50_ms": conn_s["p50"],
         "p95_ms": conn_s["p95"],
@@ -191,7 +226,8 @@ def write_outputs(out_dir: Path, records: list[dict[str, Any]], meta: dict[str, 
     csv_path = out_dir / "connect_latencies.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(
-            f, fieldnames=["client_id", "connect_ms", "login_ms", "outcome", "bucket"]
+            f, fieldnames=["client_id", "connect_ms", "login_ms", "outcome", "bucket",
+                           "attempts", "attempt_outcomes", "completion_ms"]
         )
         writer.writeheader()
         for idx, rec in enumerate(records):

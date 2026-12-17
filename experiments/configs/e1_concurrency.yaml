@@ -19,4 +19,7 @@ client:
   heartbeat_s: 5
   disconnect_prob: 0.05
   slow_reader_frac: 0.0
-  request_timeout_s: 15
+  request_timeout_s: 5
+  max_attempts: 3
+  backoff_base_s: 0.25
+  backoff_cap_s: 2

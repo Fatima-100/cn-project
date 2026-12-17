@@ -14,9 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import protocol
-import session as session_mod
-import store as store_mod
+from server_threaded import ThreadedExamServer
 
 logger = logging.getLogger("exam.server_pool")
 
@@ -40,14 +38,19 @@ class BoundedPoolExamServer:
         self.max_workers = max_workers
         self.backlog = backlog
         self.nodelay = nodelay
-        self._store = store_mod.AnswerStore(db_path)
-        self._sessions = session_mod.SessionManager(db_path=db_path)
         self._paper_bytes = (
             Path(paper_path).read_bytes()
             if paper_path and Path(paper_path).exists()
             else b"EXAM QUESTION PAPER\n" * 10_000
         )
+        self._handler = ThreadedExamServer(
+            host, port, db=db_path, paper=self._paper_bytes, nodelay=nodelay
+        )
+        self._store = self._handler.store
+        self._sessions = self._handler.sessions
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="v2-worker")
+        self._connections: set[socket.socket] = set()
+        self._connections_lock = threading.Lock()
         self._sock: socket.socket | None = None
         self._stop = threading.Event()
         self._accept_thread: threading.Thread | None = None
@@ -90,61 +93,21 @@ class BoundedPoolExamServer:
                 except OSError:
                     pass
             # Pinned worker model: each persistent socket consumes one pool slot
+            with self._connections_lock:
+                if len(self._connections) >= 4096:
+                    conn.close()
+                    continue
+                self._connections.add(conn)
             self._pool.submit(self._handle_conn, conn, addr)
 
     def _handle_conn(self, conn: socket.socket, addr: tuple[str, int]) -> None:
-        # Delegate directly to the shared protocol framing loop
-        dec = protocol.FrameDecoder()
-        bound_session: str | None = None
-        conn.settimeout(30.0)
+        # Use exactly the V1 protocol, validation and persistence behavior so the
+        # controlled difference is pinned worker admission, not missing messages.
         try:
-            while not self._stop.is_set():
-                try:
-                    data = conn.recv(4096)
-                except TimeoutError:
-                    break
-                if not data:
-                    break
-                for msg in dec.feed(data):
-                    mtype = str(msg.get("type", "")).upper()
-                    if mtype == "LOGIN":
-                        sess = self._sessions.create(str(msg["student_id"]))
-                        bound_session = sess.token
-                        rem = self._sessions.remaining(sess.token)
-                        conn.sendall(
-                            protocol.encode("LOGIN_OK", {"session": sess.token, "remaining": rem})
-                        )
-                    elif mtype == "HEARTBEAT":
-                        tok = str(msg.get("session", bound_session or ""))
-                        rem = self._sessions.remaining(tok)
-                        conn.sendall(protocol.encode("ACK", {"remaining": rem}))
-                    elif mtype == "SAVE":
-                        tok = str(msg.get("session", bound_session or ""))
-                        fut = self._store.save(
-                            tok, str(msg["qid"]), int(msg["seq"]), str(msg.get("answer", ""))
-                        )
-                        fut.result()
-                        rem = self._sessions.remaining(tok)
-                        conn.sendall(
-                            protocol.encode("ACK", {"seq": int(msg["seq"]), "remaining": rem})
-                        )
-                    elif mtype == "SUBMIT":
-                        tok = str(msg.get("session", bound_session or ""))
-                        fut = self._store.mark_submitted(tok, int(msg["seq"]))
-                        fut.result()
-                        rem = self._sessions.remaining(tok)
-                        conn.sendall(
-                            protocol.encode(
-                                "ACK", {"seq": int(msg["seq"]), "remaining": rem, "final": True}
-                            )
-                        )
-        except OSError:
-            pass
+            self._handler._serve_connection(conn)
         finally:
-            try:
-                conn.close()
-            except OSError:
-                pass
+            with self._connections_lock:
+                self._connections.discard(conn)
 
     def stop(self) -> None:
         self._stop.set()
@@ -156,7 +119,14 @@ class BoundedPoolExamServer:
             self._sock = None
         if self._accept_thread is not None:
             self._accept_thread.join(timeout=2.0)
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        with self._connections_lock:
+            for conn in self._connections:
+                try:
+                    conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                conn.close()
+        self._pool.shutdown(wait=True, cancel_futures=True)
         self._store.close()
         if hasattr(self._sessions, "close"):
             self._sessions.close()
